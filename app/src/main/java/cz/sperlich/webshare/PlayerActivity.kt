@@ -129,6 +129,10 @@ class PlayerActivity : ComponentActivity() {
     private var topSuppressed = false
     private var lastBack = 0L
     private var seekTotal = 0L
+    private lateinit var seekPanel: LinearLayout
+    private lateinit var seekText: TextView
+    private lateinit var seekProgress: android.widget.ProgressBar
+    private val hideSeek = Runnable { if (::seekPanel.isInitialized) seekPanel.visibility = View.GONE }
     private var lastSeek = 0L
     private var zoomed = false
     private var enhancer: LoudnessEnhancer? = null
@@ -412,6 +416,30 @@ class PlayerActivity : ComponentActivity() {
             topMargin = dp(90)
         })
 
+        // Časová osa při přetáčení šipkami: kde ve filmu jsem a jak je dlouhý.
+        seekPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.argb(220, 0, 0, 0), Color.argb(0, 0, 0, 0)),
+            )
+            setPadding(dp(32), dp(40), dp(32), dp(22))
+        }
+        seekText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        seekProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(66, 133, 244))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(110, 255, 255, 255))
+        }
+        seekPanel.addView(seekText)
+        seekPanel.addView(seekProgress, LinearLayout.LayoutParams(-1, dp(10)).apply { topMargin = dp(8) })
+        root.addView(seekPanel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
         hookSubtitleButton()
         if (isTv) playerView.requestFocus()
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
@@ -451,10 +479,22 @@ class PlayerActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         seekTotal = if (now - lastSeek < 1800 && (seekTotal >= 0) == (delta >= 0)) seekTotal + delta else delta
         lastSeek = now
-        p.seekTo((p.currentPosition + delta).coerceAtLeast(0L))
+        val dur = if (p.duration > 0) p.duration else 0L
+        val target = (p.currentPosition + delta).coerceAtLeast(0L).let { if (dur > 0) it.coerceAtMost(dur - 1000) else it }
+        p.seekTo(target)
         val secs = kotlin.math.abs(seekTotal) / 1000
         val txt = if (secs >= 60) hms(secs) else "$secs s"
-        flash(if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt")
+        val step = if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt"
+        if (playerView.isControllerFullyVisible) {
+            flash(step) // ovládání s časovou osou už je vidět
+        } else {
+            seekText.text = if (dur > 0) "${hms(target / 1000)} / ${hms(dur / 1000)}   ·   $step   ·   zbývá ${hms((dur - target) / 1000)}"
+            else "${hms(target / 1000)}   ·   $step"
+            seekProgress.progress = if (dur > 0) (target * 1000 / dur).toInt() else 0
+            seekPanel.visibility = View.VISIBLE
+            ui.removeCallbacks(hideSeek)
+            ui.postDelayed(hideSeek, 2500)
+        }
     }
 
     /** V TV: požádat telefon s otevřenou appkou o hlasový příkaz. */
