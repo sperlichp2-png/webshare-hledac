@@ -14,15 +14,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Cat(val label: String, val api: String, val video: Boolean) {
-    VIDEO("Video", "video", true),
-    FILMY("Filmy", "video", true),
-    SERIALY("Seriály", "video", true),
-    HUDBA("Hudba", "audio", false),
-    OBRAZKY("Obrázky", "images", false),
-    ARCHIVY("Archivy", "archives", false),
-    DOKUMENTY("Dokumenty", "docs", false),
-    VSE("Vše", "", false),
+enum class Cat(val label: String, val api: String, val video: Boolean, val emoji: String) {
+    VIDEO("Video", "video", true, "▶️"),
+    FILMY("Filmy", "video", true, "🎬"),
+    SERIALY("Seriály", "video", true, "📺"),
+    HUDBA("Hudba", "audio", false, "🎵"),
+    OBRAZKY("Obrázky", "images", false, "🖼️"),
+    ARCHIVY("Archivy", "archives", false, "🗜️"),
+    DOKUMENTY("Dokumenty", "docs", false, "📄"),
+    EROTIKA("Erotika", "adult", false, "🔞"),
+    VSE("Vše", "", false, "🌐"),
 }
 
 enum class Sort(val label: String, val api: String) {
@@ -72,6 +73,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var endReached by mutableStateOf(false)
         private set
+
+    // ---------- navigace a vzhled ----------
+    var tab by mutableIntStateOf(0)
+    var focusSearch by mutableStateOf(false)
+    var themeMode by mutableIntStateOf(store.themeMode)
+        private set
+    var dynamicColor by mutableStateOf(store.dynamicColor)
+        private set
+
+    fun setTheme(mode: Int) {
+        themeMode = mode
+        store.themeMode = mode
+    }
+
+    fun setDynamic(on: Boolean) {
+        dynamicColor = on
+        store.dynamicColor = on
+    }
+
+    /** Text sdílený z jiné aplikace (např. název filmu z ČSFD) → rovnou hledat. */
+    fun searchShared(text: String) {
+        val q = text.replace(Regex("https?://\\S+"), " ").lines()
+            .map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(120) ?: return
+        tab = 0
+        search(q)
+    }
+
+    var showAdult by mutableStateOf(store.showAdult)
+        private set
+
+    fun categories(): List<Cat> = Cat.entries.filter { showAdult || it != Cat.EROTIKA }
+
+    fun setAdultVisible(on: Boolean) {
+        showAdult = on
+        store.showAdult = on
+        if (!on && cat == Cat.EROTIKA) selectCat(Cat.VIDEO)
+    }
 
     val history = mutableStateListOf<String>().apply { addAll(store.history()) }
     val favorites = mutableStateListOf<WsFile>().apply { addAll(store.favorites()) }

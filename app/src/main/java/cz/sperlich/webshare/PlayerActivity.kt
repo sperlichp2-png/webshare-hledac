@@ -1,38 +1,116 @@
 package cz.sperlich.webshare
 
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.TextUtils
+import android.util.Rational
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** Celoobrazovkový přehrávač (ExoPlayer). Pamatuje si, kde se skončilo, a příště pokračuje. */
+/**
+ * Celoobrazovkový přehrávač: jas a hlasitost (posuvníky i gesta), výběr zvukové stopy a titulků,
+ * hledání titulků na Webshare, vyplnění displeje, obraz v obraze, pokračování od místa, kde se skončilo.
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_QUERY = "query"
         const val EXTRA_IDENT = "ident"
         const val EXTRA_AUDIO = "audio"
+        private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
+        private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
+        private val BOOSTS = listOf("Vypnuto" to 0, "+4 dB" to 400, "+8 dB" to 800, "+12 dB" to 1200)
     }
 
     private var player: ExoPlayer? = null
+    private var session: MediaSession? = null
     private lateinit var playerView: PlayerView
+    private lateinit var topBar: LinearLayout
+    private lateinit var brightSlider: VSlider
+    private lateinit var volumeSlider: VSlider
+    private lateinit var hint: TextView
+
     private var ident = ""
+    private var title = ""
+    private var query = ""
+    private var isAudio = false
+    private var inPip = false
+    private var zoomed = false
+    private var enhancer: LoudnessEnhancer? = null
+    private var boost = 0
+    private val extraSubs = mutableListOf<MediaItem.SubtitleConfiguration>()
+    private var mediaUrl = ""
+
+    private val prefs by lazy { getSharedPreferences("prehravac", MODE_PRIVATE) }
     private val positions by lazy { getSharedPreferences("pozice", MODE_PRIVATE) }
+    private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+    private val ui = Handler(Looper.getMainLooper())
+    private val hideSliders = Runnable {
+        brightSlider.visibility = View.GONE
+        volumeSlider.visibility = View.GONE
+        hint.visibility = View.GONE
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,12 +119,48 @@ class PlayerActivity : ComponentActivity() {
             finish()
             return
         }
+        mediaUrl = url
         ident = intent.getStringExtra(EXTRA_IDENT) ?: ""
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
-        if (!intent.getBooleanExtra(EXTRA_AUDIO, false)) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+        title = intent.getStringExtra(EXTRA_TITLE) ?: ""
+        query = intent.getStringExtra(EXTRA_QUERY) ?: title
+        isAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
+        if (!isAudio) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+        // Opravdu celá obrazovka: i oblast výřezu kamery, bez lišt.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        buildViews()
+        hideBars()
+        createPlayer(savedInstanceState)
+    }
+
+    // ---------------- rozhraní ----------------
+    private fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(Color.argb(110, 255, 255, 255))
+        }
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(8) }
+    }
+
+    private fun buildViews() {
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
         playerView = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -54,60 +168,127 @@ class PlayerActivity : ComponentActivity() {
             setShowNextButton(false)
             setShowPreviousButton(false)
             controllerShowTimeoutMs = 3500
+            resizeMode = if (prefs.getBoolean("vyplnit", false)) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
-        setContentView(playerView)
-        hideBars()
+        zoomed = prefs.getBoolean("vyplnit", false)
+        root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        applySubtitleStyle()
 
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(this, renderers)
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000)
-            .build()
-        // Upřednostnit českou (pak slovenskou) zvukovou stopu, když jich je v souboru víc.
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguages("cs", "sk")
-            .build()
-        p.setMediaItem(
-            MediaItem.Builder().setUri(url)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
-                .build()
-        )
+        // Horní lišta s názvem a tlačítky (ukazuje se spolu s ovládáním přehrávače).
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(200, 0, 0, 0), Color.argb(0, 0, 0, 0)),
+            )
+            setPadding(dp(16), dp(12), dp(16), dp(32))
+        }
+        val back = TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), 0, dp(14), dp(6))
+            setOnClickListener { finish() }
+        }
+        val titleView = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        topBar.addView(back)
+        topBar.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(pill("☀ Jas") { showSlider(brightSlider) })
+        topBar.addView(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
+        topBar.addView(pill("🎧 Zvuk") { audioDialog() })
+        topBar.addView(pill("💬 Titulky") { subtitleDialog() })
+        val zoomPill = pill(if (zoomed) "⤡ Celé video" else "⤢ Vyplnit") {}
+        zoomPill.setOnClickListener {
+            zoomed = !zoomed
+            prefs.edit().putBoolean("vyplnit", zoomed).apply()
+            playerView.resizeMode = if (zoomed) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            zoomPill.text = if (zoomed) "⤡ Celé video" else "⤢ Vyplnit"
+            flash(if (zoomed) "Obraz vyplňuje celý displej (okraje se oříznou)" else "Celé video bez ořezu")
+        }
+        topBar.addView(zoomPill)
+        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
+            val c = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(dp(16) + c.left, dp(12) + c.top, dp(16) + c.right, dp(32))
+            insets
+        }
 
-        val saved = savedInstanceState?.getLong("pos") ?: if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
-        if (saved > 0) p.seekTo(saved)
-
-        p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                if (isFinishing) return
-                AlertDialog.Builder(this@PlayerActivity)
-                    .setTitle("Přehrávání selhalo")
-                    .setMessage(
-                        "${error.errorCodeName}\n\nZkus soubor otevřít tlačítkem „Jiný přehrávač“ v detailu, " +
-                            "třeba ve VLC. Může jít i o vypršený odkaz, pak stačí dát Přehrát znovu."
-                    )
-                    .setPositiveButton("Zavřít") { _, _ -> finish() }
-                    .setCancelable(false)
-                    .show()
+        // Posuvníky po stranách: vlevo jas, vpravo hlasitost.
+        brightSlider = VSlider(this, "☀️", "🌑").apply {
+            visibility = View.GONE
+            value = currentBrightness()
+            onTouchStart = { keepSliders() }
+            onChange = {
+                setBrightness(it)
+                keepSliders()
             }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
-                    positions.edit().remove(ident).apply()
-                }
+        }
+        volumeSlider = VSlider(this, "🔊", "🔇").apply {
+            visibility = View.GONE
+            value = currentVolume()
+            onTouchStart = { keepSliders() }
+            onChange = {
+                setVolume(it)
+                keepSliders()
             }
+        }
+        root.addView(brightSlider, FrameLayout.LayoutParams(dp(56), dp(240), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            marginStart = dp(36)
         })
-        p.prepare()
-        p.playWhenReady = true
-        playerView.player = p
-        player = p
+        root.addView(volumeSlider, FrameLayout.LayoutParams(dp(56), dp(240), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            marginEnd = dp(36)
+        })
 
-        if (savedInstanceState == null && saved > 0) {
-            Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
+        hint = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.argb(170, 0, 0, 0))
+            }
+            visibility = View.GONE
         }
+        root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply {
+            topMargin = dp(90)
+        })
+
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
+            topBar.visibility = if (inPip) View.GONE else vis
+            if (vis == View.VISIBLE) hideBars()
+        })
+        setContentView(root)
+    }
+
+    private fun flash(text: String) {
+        hint.text = text
+        hint.visibility = View.VISIBLE
+        ui.removeCallbacks(hideSliders)
+        ui.postDelayed(hideSliders, 2200)
+    }
+
+    private fun showSlider(s: VSlider) {
+        if (s === brightSlider) brightSlider.value = currentBrightness() else volumeSlider.value = currentVolume()
+        s.visibility = View.VISIBLE
+        keepSliders()
+    }
+
+    private fun keepSliders() {
+        ui.removeCallbacks(hideSliders)
+        ui.postDelayed(hideSliders, 3000)
     }
 
     private fun hideBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -119,6 +300,479 @@ class PlayerActivity : ComponentActivity() {
         if (hasFocus) hideBars()
     }
 
+    // ---------------- jas a hlasitost ----------------
+    private fun currentBrightness(): Float {
+        val b = window.attributes.screenBrightness
+        if (b >= 0f) return b
+        return try {
+            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        } catch (e: Exception) {
+            0.5f
+        }
+    }
+
+    private fun setBrightness(v: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = v.coerceIn(0.01f, 1f) }
+    }
+
+    private fun currentVolume(): Float {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+
+    private fun setVolume(v: Float) {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).roundToInt().coerceIn(0, max), 0)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            audio.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                0,
+            )
+            volumeSlider.value = currentVolume()
+            volumeSlider.visibility = View.VISIBLE
+            keepSliders()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    // Gesta: tažení nahoru/dolů na levé polovině = jas, na pravé = hlasitost.
+    private var gesture = 0
+    private var downX = 0f
+    private var downY = 0f
+    private var startValue = 0f
+    private var gestureAllowed = false
+    private val slop by lazy { ViewConfiguration.get(this).scaledTouchSlop * 2 }
+
+    private fun hits(v: View, x: Float, y: Float): Boolean {
+        if (v.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        return x >= loc[0] && x <= loc[0] + v.width && y >= loc[1] && y <= loc[1] + v.height
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (inPip || isAudio) return super.dispatchTouchEvent(ev)
+        val h = window.decorView.height.toFloat().coerceAtLeast(1f)
+        val w = window.decorView.width.toFloat().coerceAtLeast(1f)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.rawX
+                downY = ev.rawY
+                gesture = 0
+                gestureAllowed = downY > h * 0.15f && downY < h * 0.80f &&
+                    !hits(brightSlider, ev.rawX, ev.rawY) && !hits(volumeSlider, ev.rawX, ev.rawY)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (gesture == 0 && gestureAllowed) {
+                    val dy = ev.rawY - downY
+                    val dx = ev.rawX - downX
+                    if (abs(dy) > slop && abs(dy) > abs(dx) * 1.5f) {
+                        gesture = if (downX < w / 2) 1 else 2
+                        startValue = if (gesture == 1) currentBrightness() else currentVolume()
+                        downY = ev.rawY
+                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                }
+                if (gesture != 0) {
+                    val v = (startValue - (ev.rawY - downY) / (h * 0.6f)).coerceIn(0f, 1f)
+                    if (gesture == 1) {
+                        setBrightness(v)
+                        brightSlider.value = v
+                        brightSlider.visibility = View.VISIBLE
+                    } else {
+                        setVolume(v)
+                        volumeSlider.value = v
+                        volumeSlider.visibility = View.VISIBLE
+                    }
+                    keepSliders()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (gesture != 0) {
+                    gesture = 0
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    // ---------------- přehrávač ----------------
+    private fun createPlayer(savedInstanceState: Bundle?) {
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(this, renderers)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build()
+        // Upřednostnit českou (pak slovenskou) zvukovou stopu.
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages("cs", "sk")
+            .setPreferredTextLanguages("cs", "sk")
+            .build()
+        p.setMediaItem(buildMediaItem())
+
+        val saved = savedInstanceState?.getLong("pos") ?: if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
+        if (saved > 0) p.seekTo(saved)
+
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (isFinishing) return
+                AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Přehrávání selhalo")
+                    .setMessage(
+                        "${error.errorCodeName}\n\nZkus soubor otevřít tlačítkem „Jiný přehrávač“ v detailu, " +
+                            "třeba ve VLC. Může jít i o vypršený odkaz, pak stačí dát Přehrát znovu."
+                    )
+                    .setPositiveButton("Zavřít") { _, _ -> finish() }
+                    .setCancelable(false)
+                    .show()
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED && ident.isNotEmpty()) positions.edit().remove(ident).apply()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
+            override fun onIsPlayingChanged(isPlaying: Boolean) = updatePip()
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // Upozornit, když vybraná zvuková stopa nejde v telefonu přehrát (typicky DTS).
+                val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (groups.isNotEmpty() && groups.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
+                    flash("Zvuk tohoto videa telefon neumí přehrát. Zkus „Jiný přehrávač“ (VLC).")
+                }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = applyBoost()
+        })
+        p.prepare()
+        p.playWhenReady = true
+        playerView.player = p
+        player = p
+        session = try {
+            MediaSession.Builder(this, p).setId("prehravac-${System.currentTimeMillis()}").build()
+        } catch (e: Exception) {
+            null
+        }
+
+        if (savedInstanceState == null && saved > 0) {
+            Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun buildMediaItem(): MediaItem = MediaItem.Builder()
+        .setUri(mediaUrl)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+        .setSubtitleConfigurations(extraSubs.toList())
+        .build()
+
+    // ---------------- zvuk ----------------
+    private fun trackName(f: Format, i: Int, audioTrack: Boolean): String {
+        val lang = f.language?.let { l ->
+            val loc = Locale.forLanguageTag(l)
+            loc.getDisplayLanguage(Locale("cs")).takeIf { it.isNotBlank() && it != l }
+                ?.replaceFirstChar { it.uppercase() } ?: l.uppercase()
+        }
+        val parts = mutableListOf<String>()
+        parts.add(lang ?: "Stopa ${i + 1}")
+        f.label?.takeIf { it.isNotBlank() && it != lang }?.let { parts.add(it) }
+        if (audioTrack) {
+            channelsText(f.channelCount.coerceAtLeast(0)).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+            codecName(f.sampleMimeType)?.let { parts.add(it) }
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun codecName(mime: String?): String? = when (mime) {
+        MimeTypes.AUDIO_AC3 -> "AC3"
+        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "E-AC3"
+        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+        MimeTypes.AUDIO_AAC -> "AAC"
+        MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MP3"
+        MimeTypes.AUDIO_OPUS -> "Opus"
+        MimeTypes.AUDIO_VORBIS -> "Vorbis"
+        MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        null -> null
+        else -> mime.substringAfter('/').uppercase()
+    }
+
+    private data class TrackRef(val group: Tracks.Group, val index: Int)
+
+    private fun tracksOf(type: Int): List<TrackRef> {
+        val p = player ?: return emptyList()
+        return p.currentTracks.groups.filter { it.type == type }
+            .flatMap { g -> (0 until g.length).map { TrackRef(g, it) } }
+    }
+
+    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    private fun audioDialog() {
+        val tracks = tracksOf(C.TRACK_TYPE_AUDIO)
+        val names = tracks.mapIndexed { i, t ->
+            trackName(t.group.getTrackFormat(t.index), i, true) +
+                if (!t.group.isTrackSupported(t.index)) "  (telefon neumí – zkus VLC)" else ""
+        }.toMutableList()
+        val selected = tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
+        names.add("🔈 Zesílení zvuku: ${BOOSTS.first { it.second == boost }.first}")
+        dialog()
+            .setTitle(if (tracks.isEmpty()) "Zvuk (stopy se ještě načítají)" else "Zvuková stopa")
+            .setSingleChoiceItems(names.toTypedArray(), selected) { d, which ->
+                d.dismiss()
+                if (which < tracks.size) {
+                    val t = tracks[which]
+                    val p = player ?: return@setSingleChoiceItems
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.index))
+                        .build()
+                    flash("Zvuk: ${trackName(t.group.getTrackFormat(t.index), which, true)}")
+                } else {
+                    boostDialog()
+                }
+            }
+            .setNegativeButton("Zavřít", null)
+            .show()
+    }
+
+    private fun boostDialog() {
+        dialog()
+            .setTitle("Zesílení tichého zvuku")
+            .setSingleChoiceItems(BOOSTS.map { it.first }.toTypedArray(), BOOSTS.indexOfFirst { it.second == boost }) { d, which ->
+                d.dismiss()
+                boost = BOOSTS[which].second
+                applyBoost()
+                flash("Zesílení: ${BOOSTS[which].first}")
+            }
+            .setNegativeButton("Zavřít", null)
+            .show()
+    }
+
+    private fun applyBoost() {
+        try {
+            enhancer?.release()
+            enhancer = null
+            val sid = player?.audioSessionId ?: return
+            if (boost > 0 && sid != C.AUDIO_SESSION_ID_UNSET) {
+                enhancer = LoudnessEnhancer(sid).apply {
+                    setTargetGain(boost)
+                    setEnabled(true)
+                }
+            }
+        } catch (e: Exception) {
+            enhancer = null
+        }
+    }
+
+    // ---------------- titulky ----------------
+    private fun applySubtitleStyle() {
+        val sv: SubtitleView = playerView.subtitleView ?: return
+        sv.setStyle(
+            CaptionStyleCompat(
+                Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.DEFAULT_BOLD,
+            )
+        )
+        sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.getFloat("velikost_titulku", 1.0f))
+        sv.setBottomPaddingFraction(0.06f)
+    }
+
+    private fun subtitleDialog() {
+        val p = player ?: return
+        val tracks = tracksOf(C.TRACK_TYPE_TEXT)
+        val off = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ||
+            tracks.none { it.group.isTrackSelected(it.index) }
+        val names = mutableListOf("Vypnuto")
+        names.addAll(tracks.mapIndexed { i, t -> trackName(t.group.getTrackFormat(t.index), i, false) })
+        names.add("🔎 Hledat české titulky na Webshare…")
+        names.add("🔠 Velikost titulků…")
+        val selected = if (off) 0 else 1 + tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
+        dialog()
+            .setTitle("Titulky")
+            .setSingleChoiceItems(names.toTypedArray(), selected) { d, which ->
+                d.dismiss()
+                when {
+                    which == 0 -> {
+                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                        flash("Titulky vypnuty")
+                    }
+                    which <= tracks.size -> {
+                        val t = tracks[which - 1]
+                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.index))
+                            .build()
+                        flash("Titulky: ${names[which]}")
+                    }
+                    which == tracks.size + 1 -> searchSubtitles()
+                    else -> sizeDialog()
+                }
+            }
+            .setNegativeButton("Zavřít", null)
+            .show()
+    }
+
+    private fun sizeDialog() {
+        val cur = prefs.getFloat("velikost_titulku", 1.0f)
+        dialog()
+            .setTitle("Velikost titulků")
+            .setSingleChoiceItems(SUB_SIZES.map { it.first }.toTypedArray(), SUB_SIZES.indexOfFirst { it.second == cur }) { d, which ->
+                d.dismiss()
+                prefs.edit().putFloat("velikost_titulku", SUB_SIZES[which].second).apply()
+                applySubtitleStyle()
+            }
+            .setNegativeButton("Zavřít", null)
+            .show()
+    }
+
+    private fun searchSubtitles() {
+        val store = Storage(this)
+        val api = WebshareApi(store.token, store.deviceUuid)
+        flash("Hledám titulky „$query“…")
+        lifecycleScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    val a = api.search(query, "video", "", 100, 0).files
+                    val b = if (a.none { NameParser.ext(it) in SUB_EXT }) api.search(query, "", "", 100, 0).files else emptyList()
+                    (a + b).filter { NameParser.ext(it) in SUB_EXT }.distinctBy { it.ident }
+                        .sortedByDescending { NameParser.lang(it.name).startsWith("CZ") }
+                }
+                if (found.isEmpty()) {
+                    flash("Na Webshare jsem titulky nenašel")
+                    return@launch
+                }
+                dialog()
+                    .setTitle("Titulky na Webshare")
+                    .setItems(found.map { "${it.name}  (${humanSize(it.size)})" }.toTypedArray()) { _, which ->
+                        loadSubtitle(api, found[which])
+                    }
+                    .setNegativeButton("Zavřít", null)
+                    .show()
+            } catch (e: WebshareException) {
+                flash(e.message ?: "Hledání selhalo")
+            }
+        }
+    }
+
+    private fun decodeSubs(bytes: ByteArray): String {
+        // České titulky bývají v UTF-8 nebo ve Windows-1250 – zkusit UTF-8 a jinak 1250.
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (e: CharacterCodingException) {
+            String(bytes, Charset.forName("windows-1250"))
+        }.removePrefix("\uFEFF")
+    }
+
+    private fun loadSubtitle(api: WebshareApi, f: WsFile) {
+        flash("Stahuji titulky…")
+        lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val link = api.fileLink(f.ident, "file_download")
+                    val text = decodeSubs(api.downloadBytes(link))
+                    val ext = NameParser.ext(f)
+                    File(cacheDir, "titulky_${f.ident}.$ext").apply { writeText(text, Charsets.UTF_8) }
+                }
+                val mime = when (NameParser.ext(f)) {
+                    "ass", "ssa" -> MimeTypes.TEXT_SSA
+                    "vtt" -> MimeTypes.TEXT_VTT
+                    else -> MimeTypes.APPLICATION_SUBRIP
+                }
+                extraSubs.add(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+                        .setMimeType(mime)
+                        .setLanguage("cs")
+                        .setLabel(f.name.take(40))
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                )
+                val p = player ?: return@launch
+                val pos = p.currentPosition
+                val playing = p.playWhenReady
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setPreferredTextLanguage("cs")
+                    .build()
+                p.setMediaItem(buildMediaItem(), pos)
+                p.prepare()
+                p.playWhenReady = playing
+                flash("Titulky načteny ✔")
+            } catch (e: WebshareException) {
+                flash(e.message ?: "Titulky se nepodařilo stáhnout")
+            } catch (e: Exception) {
+                flash("Titulky se nepodařilo načíst")
+            }
+        }
+    }
+
+    // ---------------- obraz v obraze ----------------
+    private fun pipSupported() = !isAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun pipParams(): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder()
+        val vs = player?.videoSize
+        if (vs != null && vs.width > 0 && vs.height > 0) {
+            val ratio = vs.width.toFloat() / vs.height
+            b.setAspectRatio(
+                when {
+                    ratio > 2.39f -> Rational(239, 100)
+                    ratio < 0.42f -> Rational(100, 239)
+                    else -> Rational(vs.width, vs.height)
+                }
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            b.setAutoEnterEnabled(player?.isPlaying == true)
+            b.setSeamlessResizeEnabled(true)
+        }
+        return b.build()
+    }
+
+    private fun updatePip() {
+        if (!pipSupported()) return
+        try {
+            setPictureInPictureParams(pipParams())
+        } catch (e: Exception) {
+            // některé telefony PiP nepodporují
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipSupported() && Build.VERSION.SDK_INT < Build.VERSION_CODES.S && player?.isPlaying == true) {
+            try {
+                enterPictureInPictureMode(pipParams())
+            } catch (e: Exception) {
+                // ignorovat
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        playerView.useController = !inPip
+        if (inPip) {
+            topBar.visibility = View.GONE
+            hideSliders.run()
+        }
+    }
+
+    // ---------------- životní cyklus ----------------
     private fun savePosition() {
         val p = player ?: return
         if (ident.isEmpty()) return
@@ -138,10 +792,19 @@ class PlayerActivity : ComponentActivity() {
         super.onStop()
         savePosition()
         player?.pause()
+        if (inPip) finish() // okno obrazu v obraze bylo zavřeno
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        ui.removeCallbacksAndMessages(null)
+        try {
+            enhancer?.release()
+        } catch (e: Exception) {
+            // ignorovat
+        }
+        session?.release()
+        session = null
         player?.release()
         player = null
     }

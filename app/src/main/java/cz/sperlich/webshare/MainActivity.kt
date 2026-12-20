@@ -9,16 +9,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,20 +28,31 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,45 +64,49 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -100,78 +116,132 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_SEARCH = "cz.sperlich.webshare.HLEDAT"
+        const val ACTION_FAVORITES = "cz.sperlich.webshare.OBLIBENE"
+    }
+
+    private val vm: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AppTheme { App() } }
+        if (savedInstanceState == null) handleIntent(intent)
+        setContent {
+            AppTheme(vm.themeMode, vm.dynamicColor) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    App(vm)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(i: Intent?) {
+        when (i?.action) {
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
+            ACTION_FAVORITES -> vm.tab = 1
+            ACTION_SEARCH -> {
+                vm.tab = 0
+                vm.focusSearch = true
+            }
+        }
     }
 }
 
-@Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
+private data class Tab(val label: String, val icon: ImageVector)
+
+private val TABS = listOf(
+    Tab("Hledat", Icons.Filled.Search),
+    Tab("Oblíbené", Icons.Filled.Favorite),
+    Tab("Účet", Icons.Filled.Person),
+)
 
 @Composable
-fun App(vm: MainViewModel = viewModel()) {
+fun App(vm: MainViewModel) {
     if (!vm.loggedIn) {
         LoginScreen(vm)
         return
     }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
     var detail by remember { mutableStateOf<Item?>(null) }
     LaunchedEffect(Unit) { vm.refreshUser() }
+    BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.Search, null) }, label = { Text("Hledat") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.Favorite, null) }, label = { Text("Oblíbené") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Person, null) }, label = { Text("Účet") }
-                )
-            }
+    val content: @Composable () -> Unit = {
+        when (vm.tab) {
+            0 -> SearchScreen(vm) { detail = it }
+            1 -> FavoritesScreen(vm) { detail = it }
+            else -> AccountScreen(vm)
         }
-    ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> SearchScreen(vm) { detail = it }
-                1 -> FavoritesScreen(vm) { detail = it }
-                else -> AccountScreen(vm)
+    }
+
+    if (wide) {
+        // Na šířku a na tabletu: boční navigace, výsledky ve více sloupcích.
+        Row(Modifier.fillMaxSize()) {
+            NavigationRail(
+                header = {
+                    Image(
+                        painterResource(R.drawable.ic_launcher_foreground), null,
+                        Modifier.padding(vertical = 8.dp).size(48.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            ) {
+                Spacer(Modifier.height(8.dp))
+                TABS.forEachIndexed { i, t ->
+                    NavigationRailItem(
+                        selected = vm.tab == i, onClick = { vm.tab = i },
+                        icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                    )
+                }
             }
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+            ) { content() }
         }
+    } else {
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    TABS.forEachIndexed { i, t ->
+                        NavigationBarItem(
+                            selected = vm.tab == i, onClick = { vm.tab = i },
+                            icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                        )
+                    }
+                }
+            }
+        ) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { content() } }
     }
     detail?.let { DetailSheet(vm, it) { detail = null } }
 }
@@ -183,75 +253,105 @@ fun LoginScreen(vm: MainViewModel) {
     var pass by remember { mutableStateOf("") }
     var show by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val cs = MaterialTheme.colorScheme
     fun go() {
         focus.clearFocus()
         if (user.isNotBlank() && pass.isNotEmpty()) vm.login(user, pass)
     }
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.background))),
+        contentAlignment = Alignment.Center,
     ) {
-        Spacer(Modifier.height(48.dp))
-        Icon(Icons.Filled.Search, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(12.dp))
-        Text("Webshare hledač", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Přihlas se svým účtem Webshare.cz",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(28.dp))
-        OutlinedTextField(
-            value = user, onValueChange = { user = it },
-            label = { Text("Uživatel nebo e-mail") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = pass, onValueChange = { pass = it },
-            label = { Text("Heslo") }, singleLine = true,
-            visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Skrýt" else "Ukázat") } },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { go() }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        vm.loginError?.let {
-            Spacer(Modifier.height(8.dp))
-            Text(it, color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = { go() },
-            enabled = !vm.loginBusy && user.isNotBlank() && pass.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().systemBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (vm.loginBusy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            else Text("Přihlásit")
+            Image(
+                painterResource(R.drawable.ic_launcher_foreground), null,
+                Modifier.size(104.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(cs.primary),
+            )
+            Spacer(Modifier.height(16.dp))
+            Text("Webshare hledač", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Filmy, seriály a hudba z Webshare.cz", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Spacer(Modifier.height(28.dp))
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = user, onValueChange = { user = it },
+                        label = { Text("Uživatel nebo e-mail") }, singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = pass, onValueChange = { pass = it },
+                        label = { Text("Heslo") }, singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Skrýt" else "Ukázat") } },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { go() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    vm.loginError?.let { Text(it, color = cs.error) }
+                    Button(
+                        onClick = { go() },
+                        enabled = !vm.loginBusy && user.isNotBlank() && pass.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        if (vm.loginBusy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        else Text("Přihlásit", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "🔒 Heslo se neukládá. Appka si drží jen přihlašovací token, šifrovaně v telefonu.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "Heslo se neukládá. Appka si v telefonu drží jen přihlašovací token, šifrovaně.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
 // ======================= hledání =======================
 @Composable
 fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
-    val focus = LocalFocusManager.current
-    val visible = vm.visible()
-    val listState = rememberLazyListState()
-
+    BackHandler(enabled = vm.searchedQuery.isNotEmpty()) { vm.clearSearch() }
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
+        SearchHeader(vm)
+        if (vm.searchedQuery.isEmpty()) HistoryList(vm) else Results(vm, onOpen)
+    }
+}
+
+@Composable
+fun SearchHeader(vm: MainViewModel) {
+    val focus = LocalFocusManager.current
+    val cs = MaterialTheme.colorScheme
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(vm.focusSearch) {
+        if (vm.focusSearch) {
+            requester.requestFocus()
+            vm.focusSearch = false
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)))
+            .padding(bottom = 6.dp)
+    ) {
+        TextField(
             value = vm.query,
             onValueChange = { vm.query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                .shadow(4.dp, RoundedCornerShape(28.dp)).focusRequester(requester),
             placeholder = { Text("Hledat film, seriál, hudbu…") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = cs.primary) },
             trailingIcon = {
                 if (vm.query.isNotEmpty()) {
                     IconButton(onClick = { vm.clearSearch() }) { Icon(Icons.Filled.Clear, "Smazat") }
@@ -259,6 +359,13 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
             },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = cs.surfaceContainerHighest,
+                unfocusedContainerColor = cs.surfaceContainerHigh,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+            ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
                 focus.clearFocus()
@@ -266,72 +373,101 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
             }),
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(Cat.entries) { c ->
-                FilterChip(selected = vm.cat == c, onClick = { vm.selectCat(c) }, label = { Text(c.label) })
+            items(vm.categories()) { c ->
+                FilterChip(
+                    selected = vm.cat == c,
+                    onClick = { vm.selectCat(c) },
+                    label = { Text("${c.emoji}  ${c.label}") },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = cs.primary,
+                        selectedLabelColor = cs.onPrimary,
+                    ),
+                )
             }
         }
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item { SortChip(vm) }
             if (vm.cat.video) {
                 items(NameParser.QUALITIES) { q ->
-                    FilterChip(selected = q in vm.qualities, onClick = { vm.toggleQuality(q) }, label = { Text(q) })
+                    val on = q in vm.qualities
+                    FilterChip(
+                        selected = on, onClick = { vm.toggleQuality(q) },
+                        label = { Text(q) }, shape = RoundedCornerShape(50),
+                        leadingIcon = { if (on) Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) },
+                    )
                 }
                 items(NameParser.LANGS) { l ->
-                    FilterChip(selected = l in vm.langs, onClick = { vm.toggleLang(l) }, label = { Text(l) })
+                    val on = l in vm.langs
+                    FilterChip(
+                        selected = on, onClick = { vm.toggleLang(l) },
+                        label = { Text(l) }, shape = RoundedCornerShape(50),
+                        leadingIcon = { if (on) Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) },
+                    )
                 }
             }
         }
+    }
+}
 
-        if (vm.searchedQuery.isEmpty()) {
-            HistoryList(vm)
-            return@Column
+@Composable
+fun Results(vm: MainViewModel, onOpen: (Item) -> Unit) {
+    val visible = vm.visible()
+    val grid = rememberLazyGridState()
+    val nearEnd by remember {
+        derivedStateOf {
+            val info = grid.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 6
         }
+    }
+    LaunchedEffect(nearEnd, visible.size) { if (nearEnd) vm.loadMore() }
 
-        val status = buildString {
-            if (vm.total > 0) append("Webshare našel ${vm.total} souborů")
-            if (visible.size != vm.items.size && vm.items.isNotEmpty()) append(" · po filtru ${visible.size}")
-        }
-        if (status.isNotEmpty()) {
-            Text(
-                status, style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-        }
-
-        val nearEnd by remember {
-            derivedStateOf {
-                val info = listState.layoutInfo
-                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                info.totalItemsCount > 0 && last >= info.totalItemsCount - 6
+    if (vm.items.isEmpty() && vm.loading) {
+        SkeletonList()
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 340.dp),
+        state = grid,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (vm.total > 0) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val filtered = visible.size != vm.items.size
+                Text(
+                    "Nalezeno ${vm.total} souborů" + if (filtered) "  ·  po filtru ${visible.size}" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
         }
-        LaunchedEffect(nearEnd, visible.size) { if (nearEnd) vm.loadMore() }
-
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(visible, key = { it.f.ident }) { item ->
-                ItemRow(item, vm.isFavorite(item.f.ident)) { onOpen(item) }
-            }
-            item {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    when {
-                        vm.loading -> CircularProgressIndicator()
-                        vm.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(vm.error ?: "", color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { vm.retry() }) { Text("Zkusit znovu") }
-                        }
-                        visible.isEmpty() -> Text(
-                            if (vm.items.isEmpty()) "Nic nenalezeno." else "Filtru nic neodpovídá. Zkus vypnout kvalitu nebo jazyk.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        !vm.endReached -> TextButton(onClick = { vm.loadMore() }) { Text("Načíst další") }
+        items(visible, key = { it.f.ident }) { item ->
+            ResultCard(item, vm.isFavorite(item.f.ident), Modifier.animateItem()) { onOpen(item) }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                when {
+                    vm.loading -> CircularProgressIndicator()
+                    vm.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(vm.error ?: "", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                        FilledTonalButton(onClick = { vm.retry() }) { Text("Zkusit znovu") }
                     }
+                    visible.isEmpty() && vm.items.isEmpty() ->
+                        EmptyState("🤷", "Nic nenalezeno", "Zkus jiný název nebo jinou kategorii.")
+                    visible.isEmpty() ->
+                        EmptyState("🧹", "Filtru nic neodpovídá", "Vypni kvalitu nebo jazyk, nebo načti další výsledky.")
+                    !vm.endReached -> TextButton(onClick = { vm.loadMore() }) { Text("Načíst další") }
                 }
             }
         }
@@ -344,7 +480,8 @@ fun SortChip(vm: MainViewModel) {
     Box {
         AssistChip(
             onClick = { open = true },
-            label = { Text(vm.sort.label) },
+            label = { Text("↕  ${vm.sort.label}") },
+            shape = RoundedCornerShape(50),
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -364,115 +501,42 @@ fun SortChip(vm: MainViewModel) {
 
 @Composable
 fun HistoryList(vm: MainViewModel) {
-    if (vm.history.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "Napiš, co hledáš, a potvrď lupou na klávesnici.\nKategorie a filtry nahoře zúží výsledky.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        return
-    }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Poslední hledání", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.clearHistory() }) { Text("Smazat vše") }
-        }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(vm.history, key = { it }) { h ->
-                ListItem(
-                    headlineContent = { Text(h) },
-                    leadingContent = { Icon(Icons.Filled.Search, null) },
-                    trailingContent = {
-                        IconButton(onClick = { vm.removeHistory(h) }) { Icon(Icons.Filled.Close, "Odebrat") }
-                    },
-                    modifier = Modifier.clickable { vm.search(h) },
-                )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        if (vm.history.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionTitle("Poslední hledání", Modifier.weight(1f))
+                TextButton(onClick = { vm.clearHistory() }) { Text("Smazat vše") }
+            }
+            FlowRow(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                vm.history.forEach { h ->
+                    AssistChip(
+                        onClick = { vm.search(h) },
+                        label = { Text(h) },
+                        shape = RoundedCornerShape(50),
+                        trailingIcon = {
+                            Icon(
+                                Icons.Filled.Close, "Odebrat",
+                                Modifier.size(18.dp).clip(CircleShape).clickable { vm.removeHistory(h) },
+                            )
+                        },
+                    )
+                }
             }
         }
-    }
-}
-
-// ======================= řádek s výsledkem =======================
-@Composable
-fun Tag(text: String, color: Color) {
-    Text(
-        text,
-        color = Color.White,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.background(color, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
-    )
-}
-
-@Composable
-fun ItemTags(item: Item) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        item.episode?.let { Tag("S%02dE%02d".format(it.first, it.second), MaterialTheme.colorScheme.tertiary) }
-        if (item.episode == null && item.seasonPack && item.isVideo) Tag("Série", MaterialTheme.colorScheme.tertiary)
-        if (item.isVideo && item.quality.isNotEmpty()) Tag(item.quality, qualityColor(item.quality))
-        if (item.isVideo && item.lang.isNotEmpty()) Tag(item.lang, langColor(item.lang))
-        item.year?.let { Tag(it.toString(), Color(0xFF546E7A)) }
-        if (item.f.password) Tag("heslo", Color(0xFF424242))
-    }
-}
-
-@Composable
-fun Thumb(item: Item, modifier: Modifier) {
-    Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            item.f.type.uppercase().take(4),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Spacer(Modifier.height(24.dp))
+        EmptyState(
+            "🔎",
+            if (vm.history.isEmpty()) "Co si pustíme?" else "Hledej dál",
+            "Napiš název a potvrď lupou na klávesnici. Kategorie a filtry nahoře výsledky zúží. " +
+                "Název můžeš do appky i sdílet z jiné aplikace, třeba z ČSFD.",
         )
-        if (item.f.img.isNotEmpty()) {
-            AsyncImage(
-                model = item.f.img, contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
-            )
-        }
-    }
-}
-
-@Composable
-fun ItemRow(item: Item, fav: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Thumb(item, Modifier.width(112.dp).height(63.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                item.f.name, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ItemTags(item) }
-                Text(
-                    humanSize(item.f.size), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-        }
-        if (fav) {
-            Icon(
-                Icons.Filled.Favorite, null, tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp).size(16.dp),
-            )
-        }
     }
 }
 
@@ -480,77 +544,125 @@ fun ItemRow(item: Item, fav: Boolean, onClick: () -> Unit) {
 @Composable
 fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
     if (vm.favorites.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "Zatím nic. Soubor přidáš v detailu tlačítkem „Do oblíbených“.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyState("❤️", "Zatím žádné oblíbené", "V detailu souboru klepni na „Do oblíbených“.")
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 340.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
-                "Oblíbené", style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(16.dp),
+                "Oblíbené", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
             )
         }
         items(vm.favorites, key = { it.ident }) { f ->
             val item = remember(f.ident) { Item.of(f) }
-            ItemRow(item, fav = false) { onOpen(item) }
+            ResultCard(item, fav = false, modifier = Modifier.animateItem()) { onOpen(item) }
         }
     }
 }
 
-// ======================= účet =======================
+// ======================= účet a nastavení =======================
 @Composable
 fun AccountScreen(vm: MainViewModel) {
     val u = vm.user
+    val cs = MaterialTheme.colorScheme
+    val name = u?.username?.ifEmpty { null } ?: vm.store.username
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Účet", style = MaterialTheme.typography.headlineSmall)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    u?.username?.ifEmpty { null } ?: vm.store.username,
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                )
-                when {
-                    u == null && vm.userError == null -> Text("Načítám stav účtu…")
-                    u == null -> Text(vm.userError ?: "", color = MaterialTheme.colorScheme.error)
-                    u.vip -> {
-                        val until = czDate(u.vipUntil)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "VIP: zbývá ${u.daysLeft} ${daysWord(u.daysLeft)}" + if (until.isNotEmpty()) " (do $until)" else "",
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    else -> Text(
-                        "Bez VIP. Přehrávání může být pomalé a omezené.",
-                        color = MaterialTheme.colorScheme.error,
+        Box(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+                .background(Brush.linearGradient(listOf(cs.primary, cs.tertiary)))
+                .padding(20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        name.take(1).uppercase().ifEmpty { "?" },
+                        style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold,
                     )
+                }
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Text(name, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                    val status = when {
+                        u == null && vm.userError == null -> "Načítám stav účtu…"
+                        u == null -> vm.userError ?: ""
+                        u.vip -> {
+                            val until = czDate(u.vipUntil)
+                            "⭐ VIP: zbývá ${u.daysLeft} ${daysWord(u.daysLeft)}" + if (until.isNotEmpty()) " (do $until)" else ""
+                        }
+                        else -> "Bez VIP: přehrávání může být pomalé"
+                    }
+                    Text(status, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
-        OutlinedButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth()) { Text("Obnovit stav účtu") }
+
+        SectionTitle("Vzhled")
+        Text("Motiv", style = MaterialTheme.typography.bodyLarge)
+        val modes = listOf("Podle systému", "Světlý", "Tmavý")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { i, label ->
+                SegmentedButton(
+                    selected = vm.themeMode == i,
+                    onClick = { vm.setTheme(i) },
+                    shape = SegmentedButtonDefaults.itemShape(index = i, count = modes.size),
+                ) { Text(label, maxLines = 1) }
+            }
+        }
+        if (canUseDynamicColor) {
+            SettingSwitch("Barvy podle tapety", "Material You: appka převezme barvy z tvé tapety", vm.dynamicColor) {
+                vm.setDynamic(it)
+            }
+        }
+
+        HorizontalDivider()
+        SectionTitle("Hledání")
+        SettingSwitch("Kategorie Erotika", "Zobrazit ji mezi kategoriemi hledání", vm.showAdult) { vm.setAdultVisible(it) }
         OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth()) { Text("Smazat historii hledání") }
+
+        HorizontalDivider()
+        SectionTitle("Účet")
+        FilledTonalButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth()) { Text("Obnovit stav účtu") }
         Button(
             onClick = { vm.logout() },
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Odhlásit") }
-        HorizontalDivider()
+
         Text(
-            "Webshare hledač ${BuildConfig.VERSION_NAME}\nVideo se přehrává ve vestavěném přehrávači. " +
-                "Když nemá zvuk (DTS, některé AC3), použij v detailu „Jiný přehrávač“, třeba VLC.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "Webshare hledač ${BuildConfig.VERSION_NAME}\n" +
+                "Tip: v přehrávači táhni prstem nahoru a dolů vlevo pro jas, vpravo pro hlasitost. " +
+                "Když video nemá zvuk (DTS), vyber jinou stopu v „Zvuk“, nebo použij „Jiný přehrávač“.",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -559,6 +671,7 @@ fun AccountScreen(vm: MainViewModel) {
 fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
     val fav = vm.isFavorite(item.f.ident)
@@ -581,13 +694,17 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                 val type = if (kind == "download") "file_download" else "video_stream"
                 val link = withContext(Dispatchers.IO) { vm.api.fileLink(item.f.ident, type) }
                 when (kind) {
-                    "play" -> ctx.startActivity(
-                        Intent(ctx, PlayerActivity::class.java)
-                            .putExtra(PlayerActivity.EXTRA_URL, link)
-                            .putExtra(PlayerActivity.EXTRA_TITLE, item.title)
-                            .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
-                            .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
-                    )
+                    "play" -> {
+                        val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+                        ctx.startActivity(
+                            Intent(ctx, PlayerActivity::class.java)
+                                .putExtra(PlayerActivity.EXTRA_URL, link)
+                                .putExtra(PlayerActivity.EXTRA_TITLE, item.title + ep)
+                                .putExtra(PlayerActivity.EXTRA_QUERY, item.title + ep)
+                                .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
+                                .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
+                        )
+                    }
                     "other" -> {
                         val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(link), mimeFor(item))
                             .putExtra("title", item.title)
@@ -629,63 +746,73 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = cs.surfaceContainerLow,
     ) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (item.f.img.isNotEmpty()) {
                 AsyncImage(
                     model = item.f.img, contentDescription = null, contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
                         .background(Color.Black),
                 )
+            } else {
+                Thumb(item, Modifier.fillMaxWidth().aspectRatio(16f / 7f), big = true)
             }
-            Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(item.f.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ItemTags(item)
+            Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(item.f.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            ItemTags(item, showQuality = true)
 
-            val lines = mutableListOf(
-                "Velikost: ${humanSize(item.f.size)}  ·  Typ: ${item.f.type.uppercase()}",
-                "Hodnocení: 👍 ${item.f.positive}   👎 ${item.f.negative}",
-            )
-            info?.let { fi ->
-                if (fi.width > 0 && fi.height > 0) lines.add("Obraz: ${fi.width}×${fi.height} ${fi.videoFormat}".trim())
-                if (fi.length > 0) lines.add("Délka: ${hms(fi.length.toLong())}")
-                if (fi.audio.isNotEmpty()) {
-                    lines.add("Zvuk: " + fi.audio.joinToString(", ") {
-                        listOf(langName(it.lang), channelsText(it.channels), it.format).filter { s -> s.isNotEmpty() }.joinToString(" ")
-                    })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoTile("Velikost", humanSize(item.f.size))
+                InfoTile("Formát", item.f.type.uppercase().ifEmpty { "?" })
+                info?.let { fi ->
+                    if (fi.width > 0 && fi.height > 0) InfoTile("Obraz", "${fi.width}×${fi.height}")
+                    if (fi.length > 0) InfoTile("Délka", hms(fi.length.toLong()))
+                }
+                ratingPct(item.f)?.let { InfoTile("Hodnocení", "★ $it %  (${item.f.positive + item.f.negative})") }
+            }
+            info?.audio?.takeIf { it.isNotEmpty() }?.let { tracks ->
+                SectionTitle("Zvukové stopy")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    tracks.forEach { a ->
+                        val l = langName(a.lang)
+                        Tag(
+                            listOf(l, channelsText(a.channels), a.format).filter { it.isNotEmpty() }.joinToString(" · "),
+                            langColor(l),
+                        )
+                    }
                 }
             }
-            lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (info?.available == false) {
-                Text("Webshare hlásí, že soubor teď není dostupný.", color = MaterialTheme.colorScheme.error)
+                Text("⚠️ Webshare hlásí, že soubor teď není dostupný.", color = cs.error)
             }
             if (item.f.password) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Soubor je zaheslovaný, appka ho otevřít neumí.", color = MaterialTheme.colorScheme.error)
-                }
+                Text("🔒 Soubor je zaheslovaný, appka ho otevřít neumí.", color = cs.error)
             }
-            msg?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            msg?.let { Text(it, color = cs.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-            Spacer(Modifier.height(4.dp))
             val enabled = !busy && !item.f.password
             if (item.isVideo || item.isAudio) {
-                Button(onClick = { act("play") }, enabled = enabled, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Button(
+                    onClick = { act("play") }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Přehrát")
+                    Text("Přehrát", style = MaterialTheme.typography.titleMedium)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { act("other") }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(onClick = { act("other") }, enabled = enabled, modifier = Modifier.weight(1f)) {
                     Text(if (item.isVideo || item.isAudio) "Jiný přehrávač" else "Otevřít")
                 }
-                OutlinedButton(onClick = { act("download") }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(onClick = { act("download") }, enabled = enabled, modifier = Modifier.weight(1f)) {
                     Text("Stáhnout")
                 }
             }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- lupa s tlačítkem přehrát; obsah je v bezpečné zóně 66 dp uprostřed -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M50,33a17,17 0,1 1,0 34a17,17 0,1 1,0 -34zM50,37.5a12.5,12.5 0,1 0,0 25a12.5,12.5 0,1 0,0 -25z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64.1,59.9L77.1,72.9A3,3 0,0 1,72.9 77.1L59.9,64.1Z" />
+    <path
+        android:fillColor="#FFC940"
+        android:pathData="M46,42.5L58,50L46,57.5Z" />
+</vector>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_search"
+        android:shortcutId="hledat"
+        android:shortcutShortLabel="@string/sc_search">
+        <intent
+            android:action="cz.sperlich.webshare.HLEDAT"
+            android:targetClass="cz.sperlich.webshare.MainActivity"
+            android:targetPackage="cz.sperlich.webshare" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_fav"
+        android:shortcutId="oblibene"
+        android:shortcutShortLabel="@string/sc_fav">
+        <intent
+            android:action="cz.sperlich.webshare.OBLIBENE"
+            android:targetClass="cz.sperlich.webshare.MainActivity"
+            android:targetPackage="cz.sperlich.webshare" />
+    </shortcut>
+</shortcuts>

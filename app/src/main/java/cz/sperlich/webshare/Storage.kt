@@ -43,6 +43,25 @@ class Storage(ctx: Context) {
             return id
         }
 
+    var showAdult: Boolean
+        get() = prefs.getBoolean("zobrazit_erotiku", true)
+        set(v) {
+            prefs.edit().putBoolean("zobrazit_erotiku", v).apply()
+        }
+
+    /** 0 = podle systému, 1 = světlý, 2 = tmavý */
+    var themeMode: Int
+        get() = prefs.getInt("motiv", 0)
+        set(v) {
+            prefs.edit().putInt("motiv", v).apply()
+        }
+
+    var dynamicColor: Boolean
+        get() = prefs.getBoolean("barvy_tapeta", true)
+        set(v) {
+            prefs.edit().putBoolean("barvy_tapeta", v).apply()
+        }
+
     // ---------- historie ----------
     fun history(): List<String> {
         val arr = JSONArray(prefs.getString("historie", "[]") ?: "[]")

@@ -183,6 +183,23 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
         return link
     }
 
+    /** Stáhne menší soubor (titulky) do paměti. */
+    fun downloadBytes(url: String, maxBytes: Long = 5L * 1024 * 1024): ByteArray {
+        val req = Request.Builder().url(url).header("User-Agent", "WebshareHledac/${BuildConfig.VERSION_NAME} (Android)").build()
+        try {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw WebshareException("Stažení selhalo (HTTP ${resp.code})")
+                val body = resp.body ?: throw WebshareException("Prázdná odpověď")
+                if (body.contentLength() > maxBytes) throw WebshareException("Soubor je na titulky moc velký")
+                return body.bytes()
+            }
+        } catch (e: WebshareException) {
+            throw e
+        } catch (e: Exception) {
+            throw WebshareException("Stažení selhalo, zkontroluj připojení.")
+        }
+    }
+
     private fun absUrl(u: String) = when {
         u.isEmpty() -> ""
         u.startsWith("//") -> "https:$u"

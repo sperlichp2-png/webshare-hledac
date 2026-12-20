@@ -5,10 +5,16 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 ## Co umí
 - přihlášení k účtu Webshare (heslo se neukládá, jen šifrovaný token)
 - hledání s historií
-- kategorie: Video, Filmy, Seriály, Hudba, Obrázky, Archivy, Dokumenty, Vše
+- kategorie: Video, Filmy, Seriály, Hudba, Obrázky, Archivy, Dokumenty, Erotika (lze skrýt v Účtu), Vše
 - filtry kvality (4K, 1080p, 720p, SD) a jazyka (CZ, CZ tit, SK, EN), řazení
 - detail souboru: rozlišení, délka, zvukové stopy, hodnocení
-- přehrávač ExoPlayer: preferuje českou zvukovou stopu, umí titulky a pokračuje tam, kde jsi skončil
+- přehrávač přes celý displej (i výřez kamery), přepínač Vyplnit / Celé video
+- posuvníky jasu (vlevo) a hlasitosti (vpravo): tlačítkem, tažením prstu nebo tlačítky hlasitosti
+- výběr zvukové stopy (preferuje češtinu), zesílení tichého zvuku, upozornění na nepodporovaný zvuk (DTS)
+- titulky: výběr, vypnutí, velikost, hledání českých titulků přímo na Webshare (i ve Windows-1250)
+- obraz v obraze, ovládání z oznámení / sluchátek, pokračování tam, kde jsi skončil
+- Material You barvy, světlý/tmavý motiv, adaptivní a tematická ikona, rozvržení na šířku a pro tablet
+- sdílení názvu z jiné aplikace (např. ČSFD) rovnou do hledání, zkratky na ikoně (Hledat, Oblíbené)
 - „Jiný přehrávač“ (např. VLC), stažení do složky Stažené, kopírování a poslání odkazu
 - oblíbené soubory, stav VIP
 
