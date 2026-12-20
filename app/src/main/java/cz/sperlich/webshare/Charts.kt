@@ -181,7 +181,7 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
 @Composable
 fun PosterCard(item: TmdbItem, rank: Int, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+    Column(Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
                 .background(Brush.linearGradient(listOf(cs.primaryContainer, cs.tertiaryContainer))),

@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Cast.init(this)
+        if (isTvDevice(this)) TvReceiverService.start(this)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
@@ -368,6 +369,14 @@ fun LoginScreen(vm: MainViewModel) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+            if (isTvDevice(LocalContext.current)) {
+                Text(
+                    "📱 Tip: nemusíš psát ovladačem. V telefonu otevři Účet → Televize → Poslat nastavení do TV " +
+                        "a televize se přihlásí sama (i s klíčem pro žebříčky).",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.primary, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 "🔒 Heslo se neukládá. Appka si drží jen přihlašovací token, šifrovaně v telefonu.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -740,6 +749,46 @@ fun AccountScreen(vm: MainViewModel) {
         }
 
         HorizontalDivider()
+        SectionTitle("Televize")
+        val ctx = LocalContext.current
+        val scope = rememberCoroutineScope()
+        if (isTvDevice(ctx)) {
+            Text(
+                "Přijímač pro telefon běží. V telefonu zvol u filmu 📺 a vyber „${tvName(ctx)}“." +
+                    localIps().takeIf { it.isNotEmpty() }?.let { "\nIP adresa: ${it.joinToString(", ")}" }.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            var textDialog by remember { mutableStateOf(false) }
+            var syncing by remember { mutableStateOf(false) }
+            val saved = TvDiscovery.savedName(ctx)
+            Text(
+                if (saved.isNotEmpty()) "Naposledy použitá: $saved" else "Zatím žádná. Appka televizi najde sama v domácí síti.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("⌨️ Napsat text do televize")
+            }
+            FilledTonalButton(
+                enabled = !syncing,
+                onClick = {
+                    syncing = true
+                    scope.launch {
+                        val msg = syncSettingsToTv(ctx, vm)
+                        syncing = false
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (syncing) "Posílám…" else "🔄 Poslat nastavení do televize") }
+            Text(
+                "Pošle přihlášení k Webshare, klíč pro žebříčky a vzhled – v televizi pak nic nevyplňuješ.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+            if (textDialog) SendTextDialog { textDialog = false }
+        }
+
+        HorizontalDivider()
         SectionTitle("Účet")
         FilledTonalButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth()) { Text("Obnovit stav účtu") }
         Button(
@@ -928,7 +977,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                     Text("Přehrát", style = MaterialTheme.typography.titleMedium)
                 }
             }
-            if (item.isVideo || item.isAudio) {
+            if ((item.isVideo || item.isAudio) && !isTvDevice(ctx)) {
                 FilledTonalButton(
                     onClick = { act("tv") }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().height(50.dp),

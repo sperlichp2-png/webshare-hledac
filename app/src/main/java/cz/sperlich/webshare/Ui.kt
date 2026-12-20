@@ -8,6 +8,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,7 +138,7 @@ fun ResultCard(item: Item, fav: Boolean, modifier: Modifier = Modifier, onClick:
     val cs = MaterialTheme.colorScheme
     Card(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().focusRing(MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
     ) {
@@ -276,7 +279,7 @@ fun <T> TileGrid(
                         shape = RoundedCornerShape(14.dp),
                         color = if (on) cs.primary else cs.surfaceContainerHigh,
                         contentColor = if (on) cs.onPrimary else cs.onSurface,
-                        modifier = Modifier.weight(1f).height(58.dp),
+                        modifier = Modifier.weight(1f).height(58.dp).focusRing(RoundedCornerShape(14.dp)),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -316,7 +319,7 @@ fun DropChip(
             shape = RoundedCornerShape(50),
             color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
             contentColor = if (active) cs.onPrimaryContainer else cs.onSurface,
-            modifier = Modifier.fillMaxWidth().height(38.dp),
+            modifier = Modifier.fillMaxWidth().height(38.dp).focusRing(RoundedCornerShape(50)),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -338,4 +341,13 @@ fun DropChip(
             menu { open = false }
         }
     }
+}
+
+
+/** Výrazný rámeček kolem prvku, na kterém je výběr dálkového ovladače (TV). */
+fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val color = MaterialTheme.colorScheme.primary
+    this.onFocusChanged { focused = it.hasFocus }
+        .then(if (focused) Modifier.border(3.dp, color, shape) else Modifier)
 }

@@ -95,7 +95,7 @@ fun GroupCard(g: TitleGroup, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().focusRing(MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
     ) {
@@ -347,7 +347,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                                     busy = busyIdent == v.item.f.ident,
                                     onOpen = { onOpenDetail(v.item) },
                                     onPlay = { act(v.item, false) },
-                                    onCast = { act(v.item, true) },
+                                    onCast = if (isTvDevice(ctx)) null else ({ act(v.item, true) }),
                                 )
                             }
                         }
@@ -364,7 +364,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
             .clickable(onClick = onOpen).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

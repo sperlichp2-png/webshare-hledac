@@ -100,6 +100,7 @@ object Cast {
 
     private var tv: TvTarget? = null
     val onTvApp: Boolean get() = tv != null
+    val currentTv: TvTarget? get() = if (connected) tv else null
     private val scope = MainScope()
     private var pollJob: Job? = null
     private val tvHttp = OkHttpClient.Builder()

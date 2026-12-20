@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -244,6 +246,35 @@ class TvReceiverService : Service() {
             }
             JSONObject().put("ok", true)
         }
+        "/text" -> {
+            val text = j.optString("text").trim()
+            if (text.isNotEmpty()) onMain {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(Intent.ACTION_SEND)
+                        .putExtra(Intent.EXTRA_TEXT, text)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+            }
+            JSONObject().put("ok", true)
+        }
+        "/sync" -> {
+            val st = Storage(this)
+            val token = j.optString("wsToken")
+            if (token.isNotEmpty()) st.saveLogin(j.optString("wsUser"), token)
+            j.optString("tmdbKey").takeIf { it.isNotEmpty() }?.let { st.tmdbKey = it }
+            if (j.has("theme")) st.themeMode = j.optInt("theme")
+            if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
+            if (j.has("adult")) st.showAdult = j.optBoolean("adult")
+            // Appku v TV znovu spustit, ať načte nové přihlášení a klíč.
+            onMain {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                )
+            }
+            JSONObject().put("ok", true)
+        }
         "/status" -> onMain {
             TvBridge.player?.status() ?: JSONObject().put("ok", true).put("active", false)
         }
@@ -303,11 +334,9 @@ class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TvReceiverService.start(this)
-        val name = tvName(this)
-        val ips = localIps()
-        setContent {
-            AppTheme(mode = 2, dynamic = false) { TvScreen(name, ips) }
-        }
+        // V televizi se otevře celá appka (hledání, žebříčky, oblíbené) – přijímač běží na pozadí.
+        startActivity(Intent(this, MainActivity::class.java))
+        finish()
     }
 }
 
@@ -500,4 +529,40 @@ object TvDiscovery {
             resolving = false
         }
     }
+}
+
+
+/** Spojení telefon → televize: najde TV s Webshare hledačem a pošle jí text nebo nastavení. */
+object TvLink {
+    private val http = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
+    suspend fun target(ctx: Context): TvTarget? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        Cast.currentTv?.let { return@withContext it }
+        val host = TvDiscovery.savedHost(ctx)
+        if (host.isNotEmpty()) {
+            TvDiscovery.probe(host)?.let { n -> return@withContext TvTarget(TvDiscovery.savedName(ctx).ifEmpty { n }, host, TvReceiverService.PORT) }
+        }
+        TvDiscovery.targets.firstOrNull()?.let { return@withContext it }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { TvDiscovery.scan(ctx) }
+        repeat(20) {
+            kotlinx.coroutines.delay(500)
+            TvDiscovery.targets.firstOrNull()?.let { return@withContext it }
+        }
+        null
+    }
+
+    suspend fun post(t: TvTarget, path: String, body: JSONObject): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val req = okhttp3.Request.Builder().url("http://${t.host}:${t.port}$path")
+                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                http.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}").optBoolean("ok") }
+            } catch (e: Exception) {
+                false
+            }
+        }
 }

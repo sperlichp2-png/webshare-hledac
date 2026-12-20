@@ -214,6 +214,8 @@ fun CastMiniBar() {
 /** Ovladač přehrávání na televizi. */
 @Composable
 fun CastRemoteSheet(onVoice: () -> Unit) {
+    var textDialog by remember { mutableStateOf(false) }
+    if (textDialog) SendTextDialog { textDialog = false }
     if (!Cast.showRemote) return
     val cs = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -275,8 +277,11 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
                 FilledTonalButton(onClick = { Cast.changeVolume(-0.05) }) { Text("🔉 Tišeji") }
                 FilledTonalButton(onClick = { Cast.changeVolume(0.05) }) { Text("🔊 Hlasitěji") }
             }
-            FilledTonalButton(onClick = onVoice, modifier = Modifier.fillMaxWidth()) {
-                Text("🎤  Ovládat hlasem")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onVoice, modifier = Modifier.weight(1f)) { Text("🎤 Hlasem") }
+                if (Cast.onTvApp) {
+                    FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.weight(1f)) { Text("⌨️ Text do TV") }
+                }
             }
             Text(
                 "Řekni třeba: „pauza“, „pokračuj“, „přetoč o 5 minut“, „zpět o 30 sekund“, " +
@@ -292,4 +297,69 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
             )
         }
     }
+}
+
+
+/** Napíše text v telefonu a pošle ho do Webshare hledače v televizi (tam se rovnou vyhledá). */
+@Composable
+fun SendTextDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    fun send() {
+        if (text.isBlank() || busy) return
+        busy = true
+        err = null
+        scope.launch {
+            val t = TvLink.target(ctx)
+            val ok = t != null && TvLink.post(t, "/text", org.json.JSONObject().put("text", text.trim()))
+            busy = false
+            if (ok) {
+                android.widget.Toast.makeText(ctx, "Posláno do televize ${t?.name ?: ""}", android.widget.Toast.LENGTH_SHORT).show()
+                onDismiss()
+            } else {
+                err = if (t == null) "Televizi s Webshare hledačem jsem v síti nenašel." else "Televize neodpověděla."
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("⌨️ Napsat do televize") },
+        text = {
+            Column {
+                Text(
+                    "Text se v televizi rovnou vyhledá ve Webshare hledači.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    label = { Text("Co hledat") },
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
+                )
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && text.isNotBlank(), onClick = { send() }) { Text(if (busy) "Posílám…" else "Poslat") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
+    )
+}
+
+/** Pošle přihlášení k Webshare, klíč TMDB a vzhled do televize. */
+suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): String {
+    val t = TvLink.target(ctx) ?: return "Televizi s Webshare hledačem jsem v síti nenašel. Je zapnutá?"
+    val body = org.json.JSONObject()
+        .put("wsToken", vm.store.token)
+        .put("wsUser", vm.store.username)
+        .put("tmdbKey", vm.tmdbKey)
+        .put("theme", vm.themeMode)
+        .put("dynamic", vm.dynamicColor)
+        .put("adult", vm.showAdult)
+    return if (TvLink.post(t, "/sync", body)) "Nastavení posláno do televize ${t.name} ✔" else "Televize neodpověděla."
 }
