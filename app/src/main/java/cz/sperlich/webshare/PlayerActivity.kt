@@ -124,6 +124,17 @@ class PlayerActivity : ComponentActivity() {
         hint.visibility = View.GONE
     }
 
+    private val syncTopBar: Runnable = object : Runnable {
+        override fun run() {
+            if (!::topBar.isInitialized || !::playerView.isInitialized) return
+            val show = !inPip && playerView.isControllerFullyVisible
+            val want = if (show) View.VISIBLE else View.GONE
+            if (topBar.visibility != want) topBar.visibility = want
+            ui.removeCallbacks(this)
+            if (!isFinishing) ui.postDelayed(this, 300)
+        }
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -341,9 +352,13 @@ class PlayerActivity : ComponentActivity() {
 
         if (isTv) playerView.requestFocus()
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
-            topBar.visibility = if (inPip) View.GONE else vis
             if (vis == View.VISIBLE) hideBars()
+            syncTopBar.run()
         })
+        // Horní lišta je vidět jen spolu s ovládáním přehrávače – kontrola každých 300 ms,
+        // aby nikdy nezůstala viset přes video.
+        topBar.visibility = View.GONE
+        ui.post(syncTopBar)
         setContentView(root)
     }
 
