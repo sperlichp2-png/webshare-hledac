@@ -79,6 +79,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -367,13 +368,14 @@ fun SearchHeader(vm: MainViewModel) {
     Column(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)))
-            .padding(bottom = 6.dp)
+            .padding(horizontal = 12.dp)
+            .padding(top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TextField(
             value = vm.query,
             onValueChange = { vm.query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                .shadow(4.dp, RoundedCornerShape(28.dp)).focusRequester(requester),
+            modifier = Modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(28.dp)).focusRequester(requester),
             placeholder = { Text("Hledat film, seriál, hudbu…") },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = cs.primary) },
             trailingIcon = {
@@ -396,44 +398,86 @@ fun SearchHeader(vm: MainViewModel) {
                 vm.search()
             }),
         )
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(vm.categories()) { c ->
-                FilterChip(
-                    selected = vm.cat == c,
-                    onClick = { vm.selectCat(c) },
-                    label = { Text("${c.emoji}  ${c.label}") },
-                    shape = RoundedCornerShape(50),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = cs.primary,
-                        selectedLabelColor = cs.onPrimary,
-                    ),
+        if (vm.searchedQuery.isEmpty()) {
+            // Před hledáním: všechny kategorie jako dlaždice, celé na displeji.
+            val cats = vm.categories()
+            TileGrid(
+                items = cats,
+                columns = if (cats.size > 8) 5 else 4,
+                selected = { it == vm.cat },
+                emoji = { it.emoji },
+                label = { it.label },
+                onClick = { vm.selectCat(it) },
+            )
+        } else {
+            FilterBar(vm)
+        }
+    }
+}
+
+/** Po vyhledání: kategorie, řazení, kvalita a jazyk v jednom řádku rozbalovacích tlačítek. */
+@Composable
+fun FilterBar(vm: MainViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DropChip("${vm.cat.emoji} ${vm.cat.label}", active = true, modifier = Modifier.weight(1.15f)) { close ->
+            vm.categories().forEach { c ->
+                DropdownMenuItem(
+                    text = { Text("${c.emoji}  ${c.label}") },
+                    onClick = {
+                        close()
+                        vm.selectCat(c)
+                    },
+                    trailingIcon = { if (c == vm.cat) Icon(Icons.Filled.Check, null) },
                 )
             }
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item { SortChip(vm) }
-            if (vm.cat.video) {
-                items(NameParser.QUALITIES) { q ->
-                    val on = q in vm.qualities
-                    FilterChip(
-                        selected = on, onClick = { vm.toggleQuality(q) },
-                        label = { Text(q) }, shape = RoundedCornerShape(50),
-                        leadingIcon = { if (on) Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) },
+        DropChip(
+            "↕ " + vm.sort.label.substringBefore(' ').let { if (vm.sort == Sort.REL) "Shoda" else it },
+            active = vm.sort != Sort.REL,
+            modifier = Modifier.weight(1f),
+        ) { close ->
+            Sort.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.label) },
+                    onClick = {
+                        close()
+                        vm.selectSort(s)
+                    },
+                    trailingIcon = { if (s == vm.sort) Icon(Icons.Filled.Check, null) },
+                )
+            }
+        }
+        if (vm.cat.video) {
+            DropChip(
+                if (vm.qualities.isEmpty()) "Kvalita" else vm.qualities.joinToString(","),
+                active = vm.qualities.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) { _ ->
+                NameParser.QUALITIES.forEach { q ->
+                    DropdownMenuItem(
+                        text = { Text(q) },
+                        onClick = { vm.toggleQuality(q) },
+                        leadingIcon = { Checkbox(checked = q in vm.qualities, onCheckedChange = null) },
                     )
                 }
-                items(NameParser.LANGS) { l ->
-                    val on = l in vm.langs
-                    FilterChip(
-                        selected = on, onClick = { vm.toggleLang(l) },
-                        label = { Text(l) }, shape = RoundedCornerShape(50),
-                        leadingIcon = { if (on) Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) },
+                if (vm.qualities.isNotEmpty()) {
+                    DropdownMenuItem(text = { Text("Zrušit filtr") }, onClick = { vm.qualities.toList().forEach { vm.toggleQuality(it) } })
+                }
+            }
+            DropChip(
+                if (vm.langs.isEmpty()) "Jazyk" else vm.langs.joinToString(","),
+                active = vm.langs.isNotEmpty(),
+                modifier = Modifier.weight(0.9f),
+            ) { _ ->
+                NameParser.LANGS.forEach { l ->
+                    DropdownMenuItem(
+                        text = { Text(l) },
+                        onClick = { vm.toggleLang(l) },
+                        leadingIcon = { Checkbox(checked = l in vm.langs, onCheckedChange = null) },
                     )
+                }
+                if (vm.langs.isNotEmpty()) {
+                    DropdownMenuItem(text = { Text("Zrušit filtr") }, onClick = { vm.langs.toList().forEach { vm.toggleLang(it) } })
                 }
             }
         }
@@ -493,31 +537,6 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit) {
                         EmptyState("🧹", "Filtru nic neodpovídá", "Vypni kvalitu nebo jazyk, nebo načti další výsledky.")
                     !vm.endReached -> TextButton(onClick = { vm.loadMore() }) { Text("Načíst další") }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun SortChip(vm: MainViewModel) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
-            onClick = { open = true },
-            label = { Text("↕  ${vm.sort.label}") },
-            shape = RoundedCornerShape(50),
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Sort.entries.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(s.label) },
-                    onClick = {
-                        open = false
-                        vm.selectSort(s)
-                    },
-                    leadingIcon = { if (s == vm.sort) Icon(Icons.Filled.Check, null) },
-                )
             }
         }
     }

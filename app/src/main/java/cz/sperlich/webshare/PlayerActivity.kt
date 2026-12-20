@@ -80,9 +80,9 @@ class PlayerActivity : ComponentActivity() {
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
         private val ROTATIONS = listOf(
-            "🔄 Na šířku" to "Na šířku (otáčí se jen mezi oběma stranami)",
-            "🔄 Na výšku" to "Na výšku",
-            "🔄 Automaticky" to "Otáčí se podle toho, jak držíš telefon",
+            "🔄 Šířka" to "Na šířku (otáčí se jen mezi oběma stranami)",
+            "🔄 Výška" to "Na výšku",
+            "🔄 Auto" to "Otáčí se podle toho, jak držíš telefon",
         )
         private val BOOSTS = listOf("Vypnuto" to 0, "+4 dB" to 400, "+8 dB" to 800, "+12 dB" to 1200)
     }
@@ -154,15 +154,45 @@ class PlayerActivity : ComponentActivity() {
         setTextColor(Color.WHITE)
         textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        textSize = 13f
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(8), dp(9), dp(8), dp(9))
         background = GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
             setColor(Color.argb(110, 255, 255, 255))
         }
         setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = dp(8) }
+    }
+
+    private val pills = mutableListOf<TextView>()
+    private lateinit var buttonBox: LinearLayout
+
+    /** Na šířku všechna tlačítka v jednom řádku, na výšku ve dvou řádcích po třech – vše na displeji. */
+    private fun layoutPills() {
+        buttonBox.removeAllViews()
+        pills.forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        val perRow = if (resources.configuration.screenWidthDp >= 600) pills.size else 3
+        pills.chunked(perRow).forEach { chunk ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { p ->
+                row.addView(p, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(3)
+                    marginEnd = dp(3)
+                    topMargin = dp(6)
+                })
+            }
+            repeat(perRow - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            buttonBox.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::buttonBox.isInitialized) layoutPills()
     }
 
     private fun buildViews() {
@@ -213,30 +243,22 @@ class PlayerActivity : ComponentActivity() {
         titleRow.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(titleRow)
 
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), dp(8), 0)
-        }
-        val scroller = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(buttons)
-        }
-        topBar.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+        buttonBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        topBar.addView(buttonBox, LinearLayout.LayoutParams(-1, -2))
 
-        buttons.addView(pill("☀ Jas") { showSlider(brightSlider) })
-        buttons.addView(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
-        buttons.addView(pill("🎧 Zvuk") { audioDialog() })
-        buttons.addView(pill("💬 Titulky") { subtitleDialog() })
-        val zoomPill = pill(if (zoomed) "⤡ Celé video" else "⤢ Vyplnit") {}
+        pills.add(pill("☀ Jas") { showSlider(brightSlider) })
+        pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
+        pills.add(pill("🎧 Zvuk") { audioDialog() })
+        pills.add(pill("💬 Titulky") { subtitleDialog() })
+        val zoomPill = pill(if (zoomed) "⤡ Celé" else "⤢ Vyplnit") {}
         zoomPill.setOnClickListener {
             zoomed = !zoomed
             prefs.edit().putBoolean("vyplnit", zoomed).apply()
             playerView.resizeMode = if (zoomed) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            zoomPill.text = if (zoomed) "⤡ Celé video" else "⤢ Vyplnit"
+            zoomPill.text = if (zoomed) "⤡ Celé" else "⤢ Vyplnit"
             flash(if (zoomed) "Obraz vyplňuje celý displej (okraje se oříznou)" else "Celé video bez ořezu")
         }
-        buttons.addView(zoomPill)
+        pills.add(zoomPill)
         if (!isAudio) {
             val rotatePill = pill(ROTATIONS[prefs.getInt("otoceni", 0)].first) {}
             rotatePill.setOnClickListener {
@@ -246,9 +268,9 @@ class PlayerActivity : ComponentActivity() {
                 rotatePill.text = ROTATIONS[next].first
                 flash(ROTATIONS[next].second)
             }
-            buttons.addView(rotatePill)
+            pills.add(rotatePill)
         }
-        (buttons.getChildAt(0).layoutParams as LinearLayout.LayoutParams).marginStart = 0
+        layoutPills()
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
             val c = insets.getInsets(WindowInsetsCompat.Type.displayCutout())

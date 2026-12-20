@@ -52,16 +52,16 @@ class Tmdb(private val key: String) {
         private val GENRE_NAMES = (MOVIE_GENRES + TV_GENRES).toMap()
 
         val CHARTS = listOf(
-            ChartDef("trending", "Trendy týdne", "🔥"),
+            ChartDef("trending", "Trendy", "🔥"),
             ChartDef("popular", "Populární", "⭐"),
-            ChartDef("top", "Nejlépe hodnocené", "🏆"),
+            ChartDef("top", "Nejlepší", "🏆"),
             ChartDef("news", "Novinky", "🆕"),
-            ChartDef("tips", "Tipy (7+)", "👍"),
+            ChartDef("tips", "Tipy 7+", "👍"),
             ChartDef("kids", "Pro děti", "🧸"),
-            ChartDef("genre", "Podle žánru", "🎭"),
+            ChartDef("genre", "Žánry", "🎭"),
             ChartDef("xmas", "Vánoční", "🎄"),
-            ChartDef("pohadky", "České pohádky", "👑", movieOnly = true),
-            ChartDef("xmas_cz", "České vánoční", "🔔", movieOnly = true),
+            ChartDef("pohadky", "Pohádky", "👑", movieOnly = true),
+            ChartDef("xmas_cz", "CZ Vánoce", "🔔", movieOnly = true),
         )
 
         fun img(path: String, size: String) = if (path.isEmpty()) "" else IMG + size + path

@@ -35,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -94,88 +95,83 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
         }
     }
     LaunchedEffect(nearEnd, vm.chartItems.size) { if (nearEnd) vm.loadChart(false) }
-    LaunchedEffect(vm.chartKind, vm.chart, vm.genre) { grid.scrollToItem(0) }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)))
-                .padding(top = 12.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "Žebříčky", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            val kinds = listOf("movie" to "🎬  Filmy", "tv" to "📺  Seriály")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                kinds.forEachIndexed { i, (k, label) ->
-                    SegmentedButton(
-                        selected = vm.chartKind == k,
-                        onClick = { vm.selectChartKind(k) },
-                        shape = SegmentedButtonDefaults.itemShape(index = i, count = kinds.size),
-                    ) { Text(label) }
-                }
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(vm.charts(), key = { it.id }) { c ->
-                    FilterChip(
-                        selected = vm.chart == c.id,
-                        onClick = { vm.selectChart(c.id) },
-                        label = { Text("${c.emoji}  ${c.label}") },
-                        shape = RoundedCornerShape(50),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = cs.primary, selectedLabelColor = cs.onPrimary,
-                        ),
+    // Záhlaví je součástí mřížky – při posouvání odjede a plakáty mají celý displej.
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 108.dp),
+        state = grid,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)),
+                        RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                     )
-                }
-            }
-            if (vm.chart == "genre") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(vm.genres(), key = { it.first }) { (id, name) ->
-                        FilterChip(
-                            selected = vm.genre == id, onClick = { vm.selectGenre(id) },
-                            label = { Text(name) }, shape = RoundedCornerShape(50),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (vm.chartItems.isEmpty() && vm.chartLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            return@Column
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 112.dp),
-            state = grid,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(vm.chartItems, key = { _, it -> it.type + it.id }) { i, item ->
-                PosterCard(item, rank = i + 1) { onOpen(item) }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                    when {
-                        vm.chartLoading -> CircularProgressIndicator()
-                        vm.chartError != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(vm.chartError ?: "", color = cs.error, textAlign = TextAlign.Center)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(onClick = { vm.loadChart(vm.chartItems.isEmpty()) }) { Text("Zkusit znovu") }
-                                OutlinedButton(onClick = { vm.saveTmdbKey("") }) { Text("Změnit klíč") }
-                            }
+                    .padding(top = 12.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Žebříčky", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val kinds = listOf("movie" to "🎬 Filmy", "tv" to "📺 Seriály")
+                    SingleChoiceSegmentedButtonRow(Modifier.width(220.dp)) {
+                        kinds.forEachIndexed { i, (k, label) ->
+                            SegmentedButton(
+                                selected = vm.chartKind == k,
+                                onClick = { vm.selectChartKind(k) },
+                                shape = SegmentedButtonDefaults.itemShape(index = i, count = kinds.size),
+                                icon = {},
+                            ) { Text(label, maxLines = 1) }
                         }
-                        vm.chartItems.isEmpty() -> EmptyState("🎞️", "Prázdný žebříček", "Zkus jiný seznam nebo žánr.")
                     }
+                }
+                val charts = vm.charts()
+                TileGrid(
+                    items = charts,
+                    columns = if (charts.size > 8) 5 else 4,
+                    selected = { it.id == vm.chart },
+                    emoji = { it.emoji },
+                    label = { it.label },
+                    onClick = { vm.selectChart(it.id) },
+                )
+                if (vm.chart == "genre") {
+                    val current = vm.genres().firstOrNull { it.first == vm.genre }?.second ?: "Vyber"
+                    DropChip("🎭  Žánr: $current", active = true, modifier = Modifier.fillMaxWidth()) { close ->
+                        vm.genres().forEach { (id, name) ->
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                onClick = {
+                                    close()
+                                    vm.selectGenre(id)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        itemsIndexed(vm.chartItems, key = { _, it -> it.type + it.id }) { i, item ->
+            PosterCard(item, rank = i + 1) { onOpen(item) }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                when {
+                    vm.chartLoading -> CircularProgressIndicator()
+                    vm.chartError != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(vm.chartError ?: "", color = cs.error, textAlign = TextAlign.Center)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = { vm.loadChart(vm.chartItems.isEmpty()) }) { Text("Zkusit znovu") }
+                            OutlinedButton(onClick = { vm.saveTmdbKey("") }) { Text("Změnit klíč") }
+                        }
+                    }
+                    vm.chartItems.isEmpty() -> EmptyState("🎞️", "Prázdný žebříček", "Zkus jiný seznam nebo žánr.")
                 }
             }
         }

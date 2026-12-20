@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package cz.sperlich.webshare
 
@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -23,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -246,4 +252,90 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.SemiBold,
         modifier = modifier,
     )
+}
+
+/** Mřížka dlaždic (ikona + krátký popis) – vejde se celá na displej, bez posouvání do strany. */
+@Composable
+fun <T> TileGrid(
+    items: List<T>,
+    columns: Int,
+    selected: (T) -> Boolean,
+    emoji: (T) -> String,
+    label: (T) -> String,
+    modifier: Modifier = Modifier,
+    onClick: (T) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.chunked(columns).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { t ->
+                    val on = selected(t)
+                    Surface(
+                        onClick = { onClick(t) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (on) cs.primary else cs.surfaceContainerHigh,
+                        contentColor = if (on) cs.onPrimary else cs.onSurface,
+                        modifier = Modifier.weight(1f).height(58.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        ) {
+                            Text(emoji(t), fontSize = 19.sp)
+                            Text(
+                                label(t),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Kompaktní rozbalovací tlačítko (pilulka) s nabídkou. */
+@Composable
+fun DropChip(
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Surface(
+            onClick = { open = true },
+            shape = RoundedCornerShape(50),
+            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+            contentColor = if (active) cs.onPrimaryContainer else cs.onSurface,
+            modifier = Modifier.fillMaxWidth().height(38.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp),
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            menu { open = false }
+        }
+    }
 }
