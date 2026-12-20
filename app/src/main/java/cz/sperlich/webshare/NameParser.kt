@@ -45,6 +45,13 @@ object NameParser {
         "amzn", "nf", "dsnp", "hmax", "atvp", "yify", "yts", "rarbg", "proper", "repack", "ddp5", "aac"
     )
 
+    private val ADULT_T = setOf(
+        "xxx", "porn", "porno", "pornhub", "erotika", "erotic", "eroticky", "erotik", "hentai", "milf", "nsfw", "18plus",
+    )
+
+    /** Soubor podle názvu vypadá jako obsah pro dospělé. */
+    fun looksAdult(name: String): Boolean = tokens(name).any { it in ADULT_T }
+
     fun ext(f: WsFile): String = f.type.ifEmpty { f.name.substringAfterLast('.', "").lowercase() }
     fun isVideo(f: WsFile) = ext(f) in VIDEO_EXT
     fun isAudio(f: WsFile) = ext(f) in AUDIO_EXT

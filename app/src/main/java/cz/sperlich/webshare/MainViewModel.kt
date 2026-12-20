@@ -211,6 +211,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun matches(it: Item): Boolean {
+        if (!showAdult && cat != Cat.EROTIKA && NameParser.looksAdult(it.f.name)) return false
         if (cat.video) {
             if (!it.isVideo) return false
             if (cat == Cat.FILMY && it.isSeries) return false

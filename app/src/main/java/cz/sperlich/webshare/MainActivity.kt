@@ -749,7 +749,12 @@ fun AccountScreen(vm: MainViewModel) {
 
         HorizontalDivider()
         SectionTitle("Hledání")
-        SettingSwitch("Kategorie Erotika", "Zobrazit ji mezi kategoriemi hledání", vm.showAdult) { vm.setAdultVisible(it) }
+        SettingSwitch(
+            "🔞 Obsah pro dospělé (18+)",
+            if (vm.showAdult) "Povoleno: kategorie Erotika je vidět a výsledky se nefiltrují"
+            else "Zakázáno: kategorie Erotika je skrytá a soubory pro dospělé se ve výsledcích nezobrazují",
+            vm.showAdult,
+        ) { vm.setAdultVisible(it) }
         OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth()) { Text("Smazat historii hledání") }
 
         HorizontalDivider()
