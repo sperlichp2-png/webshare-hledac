@@ -288,10 +288,13 @@ class TvReceiverService : Service() {
     }
 }
 
-/** Po zapnutí televize rovnou spustí přijímač, aby šlo pouštět z telefonu bez otevírání appky. */
+/** Po zapnutí televize i po instalaci nové verze rovnou spustí přijímač – bez otevírání appky. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED && isTvDevice(context)) TvReceiverService.start(context)
+        val a = intent.action
+        if ((a == Intent.ACTION_BOOT_COMPLETED || a == Intent.ACTION_MY_PACKAGE_REPLACED) && isTvDevice(context)) {
+            TvReceiverService.start(context)
+        }
     }
 }
 

@@ -278,8 +278,13 @@ object Cast {
             scope.launch {
                 val name = withContext(Dispatchers.IO) { TvDiscovery.probe(ip) }
                 connecting = false
-                if (name != null) playOnTvApp(TvTarget(route.name, ip, TvReceiverService.PORT), media)
-                else playChromecast(route, media)
+                if (name != null) {
+                    playOnTvApp(TvTarget(route.name, ip, TvReceiverService.PORT), media)
+                } else {
+                    playChromecast(route, media)
+                    message = "Webshare hledač v televizi neběží, video jde přes Chromecast a zvuk AC3/DTS nepůjde. " +
+                        "Otevři Webshare hledač v televizi a pusť video znovu."
+                }
             }
             return
         }
