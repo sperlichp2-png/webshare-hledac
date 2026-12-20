@@ -216,7 +216,7 @@ class TvReceiverService : Service() {
     }
 
     private fun route(path: String, j: JSONObject): JSONObject = when (path) {
-        "/info" -> JSONObject().put("ok", true).put("name", tvName(this))
+        "/info" -> JSONObject().put("ok", true).put("name", tvName(this)).put("version", BuildConfig.VERSION_NAME)
         "/play" -> {
             val url = j.getString("url")
             onMain {
@@ -274,6 +274,17 @@ class TvReceiverService : Service() {
                 )
             }
             JSONObject().put("ok", true)
+        }
+        "/update" -> {
+            // Telefon požádal o aktualizaci: otevřít appku, ta stáhne novou verzi a nabídne Instalovat.
+            onMain {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(MainActivity.ACTION_UPDATE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+            }
+            JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
         }
         "/status" -> onMain {
             TvBridge.player?.status() ?: JSONObject().put("ok", true).put("active", false)

@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_SEARCH = "cz.sperlich.webshare.HLEDAT"
         const val ACTION_FAVORITES = "cz.sperlich.webshare.OBLIBENE"
+        const val ACTION_UPDATE = "cz.sperlich.webshare.AKTUALIZOVAT"
     }
 
     private val vm: MainViewModel by viewModels()
@@ -180,6 +182,10 @@ class MainActivity : ComponentActivity() {
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
             ACTION_FAVORITES -> vm.tab = 2
+            ACTION_UPDATE -> lifecycleScope.launch {
+                Updater.check()
+                Updater.downloadAndInstall(this@MainActivity)
+            }
             ACTION_SEARCH -> {
                 vm.tab = 0
                 vm.focusSearch = true
@@ -231,7 +237,10 @@ fun App(vm: MainViewModel) {
         }
     }
     val voice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
-    LaunchedEffect(Unit) { vm.refreshUser() }
+    LaunchedEffect(Unit) {
+        vm.refreshUser()
+        Updater.checkOnce()
+    }
     BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
     val content: @Composable () -> Unit = {
@@ -273,6 +282,7 @@ fun App(vm: MainViewModel) {
                 Modifier.weight(1f).fillMaxHeight()
                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             ) {
+                UpdateBanner()
                 Box(Modifier.weight(1f)) { content() }
                 CastMiniBar()
             }
@@ -292,7 +302,12 @@ fun App(vm: MainViewModel) {
                 }
                 }
             }
-        ) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { content() } }
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                UpdateBanner()
+                Box(Modifier.weight(1f)) { content() }
+            }
+        }
     }
     chartDetail?.let { ChartDetailSheet(vm, it, onFind = { r -> versions = r }) { chartDetail = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
@@ -786,6 +801,42 @@ fun AccountScreen(vm: MainViewModel) {
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
             if (textDialog) SendTextDialog { textDialog = false }
+        }
+
+        HorizontalDivider()
+        SectionTitle("Aktualizace")
+        Text("Nainstalovaná verze: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+        FilledTonalButton(
+            enabled = !Updater.checking && !Updater.downloading,
+            onClick = {
+                scope.launch {
+                    if (Updater.check()) Updater.downloadAndInstall(ctx)
+                    else Toast.makeText(ctx, "Máš nejnovější verzi ${BuildConfig.VERSION_NAME} ✔", Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (Updater.checking) "Kontroluji…" else if (Updater.downloading) "Stahuji…" else "⬇️ Zkontrolovat a aktualizovat") }
+        if (!isTvDevice(ctx)) {
+            var tvUpdating by remember { mutableStateOf(false) }
+            FilledTonalButton(
+                enabled = !tvUpdating,
+                onClick = {
+                    tvUpdating = true
+                    scope.launch {
+                        val t = TvLink.target(ctx)
+                        val ok = t != null && TvLink.post(t, "/update", org.json.JSONObject())
+                        tvUpdating = false
+                        Toast.makeText(
+                            ctx,
+                            if (ok) "Televize ${t?.name ?: ""} stahuje novou verzi – potvrď na ní ovladačem Instalovat."
+                            else if (t == null) "Televizi s Webshare hledačem jsem v síti nenašel."
+                            else "Televize neodpověděla.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (tvUpdating) "Posílám…" else "📺 Aktualizovat i televizi") }
         }
 
         HorizontalDivider()

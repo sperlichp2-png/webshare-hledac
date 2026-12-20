@@ -24,6 +24,9 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - v televizi celá appka ovladatelná dálkovým ovladačem; z telefonu jde poslat text do TV a synchronizovat nastavení (přihlášení, klíč TMDB, vzhled)
 - oblíbené soubory, stav VIP
 
+## Aktualizace
+Od verze 1.12.0 se appka aktualizuje sama: při spuštění zkontroluje GitHub a nabídne tlačítko **Aktualizovat**. Televizi aktualizuješ z telefonu (Účet → Aktualizace → Aktualizovat i televizi) a na TV jen potvrdíš Instalovat.
+
 ## Instalace
 APK se sestaví automaticky po každé změně (GitHub Actions).
 Stáhni `WebshareHledac-X.Y.Z.apk` z poslední verze v sekci **Releases** (číslo v názvu = verze appky, najdeš ji i v Účtu a na obrazovce v TV) a nainstaluj ji.
