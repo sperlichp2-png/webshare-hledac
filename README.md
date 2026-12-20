@@ -17,6 +17,7 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - sdílení názvu z jiné aplikace (např. ČSFD) rovnou do hledání, zkratky na ikoně (Hledat, Oblíbené)
 - „Jiný přehrávač“ (např. VLC), stažení do složky Stažené, kopírování a poslání odkazu
 - pouštění na televizi přes Chromecast / Android TV s ovladačem v telefonu i v oznámení
+- žebříčky z TMDB (trendy, populární, nejlépe hodnocené, novinky, tipy, pro děti, žánry, vánoční, české pohádky) – klepnutím hledat na Webshare; API klíč se vkládá v appce, není v kódu
 - oblíbené soubory, stav VIP
 
 ## Instalace

@@ -30,6 +30,12 @@ class Storage(ctx: Context) {
         secure.edit().putString("user", user).putString("token", token).apply()
     }
 
+    var tmdbKey: String
+        get() = secure.getString("tmdb_key", "") ?: ""
+        set(v) {
+            secure.edit().putString("tmdb_key", v).apply()
+        }
+
     fun clearLogin() {
         secure.edit().remove("token").apply()
     }

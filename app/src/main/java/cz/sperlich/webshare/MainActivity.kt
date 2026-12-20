@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(i: Intent?) {
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
-            ACTION_FAVORITES -> vm.tab = 1
+            ACTION_FAVORITES -> vm.tab = 2
             ACTION_SEARCH -> {
                 vm.tab = 0
                 vm.focusSearch = true
@@ -188,6 +189,7 @@ private data class Tab(val label: String, val icon: ImageVector)
 
 private val TABS = listOf(
     Tab("Hledat", Icons.Filled.Search),
+    Tab("Žebříčky", Icons.Filled.Star),
     Tab("Oblíbené", Icons.Filled.Favorite),
     Tab("Účet", Icons.Filled.Person),
 )
@@ -200,13 +202,15 @@ fun App(vm: MainViewModel) {
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var detail by remember { mutableStateOf<Item?>(null) }
+    var chartDetail by remember { mutableStateOf<TmdbItem?>(null) }
     LaunchedEffect(Unit) { vm.refreshUser() }
     BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
     val content: @Composable () -> Unit = {
         when (vm.tab) {
             0 -> SearchScreen(vm) { detail = it }
-            1 -> FavoritesScreen(vm) { detail = it }
+            1 -> ChartsScreen(vm) { chartDetail = it }
+            2 -> FavoritesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
         }
     }
@@ -257,6 +261,7 @@ fun App(vm: MainViewModel) {
         ) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { content() } }
     }
     detail?.let { DetailSheet(vm, it) { detail = null } }
+    chartDetail?.let { ChartDetailSheet(vm, it) { chartDetail = null } }
     CastRemoteSheet()
     val castMsg = Cast.message
     val ctx = LocalContext.current
@@ -652,6 +657,17 @@ fun AccountScreen(vm: MainViewModel) {
         SectionTitle("Hledání")
         SettingSwitch("Kategorie Erotika", "Zobrazit ji mezi kategoriemi hledání", vm.showAdult) { vm.setAdultVisible(it) }
         OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth()) { Text("Smazat historii hledání") }
+
+        HorizontalDivider()
+        SectionTitle("Žebříčky (TMDB)")
+        Text(
+            if (vm.tmdbKey.isBlank()) "API klíč není nastavený, vložíš ho v záložce Žebříčky."
+            else "API klíč je uložený ✔ (…${vm.tmdbKey.takeLast(4)})",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (vm.tmdbKey.isNotBlank()) {
+            OutlinedButton(onClick = { vm.saveTmdbKey("") }, modifier = Modifier.fillMaxWidth()) { Text("Změnit nebo odebrat klíč") }
+        }
 
         HorizontalDivider()
         SectionTitle("Účet")

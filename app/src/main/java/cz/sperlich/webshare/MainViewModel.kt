@@ -274,6 +274,100 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- žebříčky (TMDB) ----------
+    var tmdbKey by mutableStateOf(store.tmdbKey)
+        private set
+    private var tmdb = Tmdb(store.tmdbKey)
+    var chartKind by mutableStateOf("movie")
+        private set
+    var chart by mutableStateOf("trending")
+        private set
+    var genre by mutableIntStateOf(28)
+        private set
+    val chartItems = mutableStateListOf<TmdbItem>()
+    var chartLoading by mutableStateOf(false)
+        private set
+    var chartError by mutableStateOf<String?>(null)
+        private set
+    var chartEnd by mutableStateOf(false)
+        private set
+    private var chartPage = 0
+    private var chartGen = 0
+
+    fun charts(): List<ChartDef> = Tmdb.CHARTS.filter { chartKind == "movie" || !it.movieOnly }
+    fun genres(): List<Pair<Int, String>> = if (chartKind == "movie") Tmdb.MOVIE_GENRES else Tmdb.TV_GENRES
+
+    fun saveTmdbKey(k: String) {
+        val key = k.trim()
+        store.tmdbKey = key
+        tmdbKey = key
+        tmdb = Tmdb(key)
+        if (key.isNotEmpty()) loadChart(true) else chartItems.clear()
+    }
+
+    fun selectChartKind(k: String) {
+        if (k == chartKind) return
+        chartKind = k
+        if (charts().none { it.id == chart }) chart = "trending"
+        if (genres().none { it.first == genre }) genre = genres().first().first
+        loadChart(true)
+    }
+
+    fun selectChart(c: String) {
+        if (c == chart) return
+        chart = c
+        loadChart(true)
+    }
+
+    fun selectGenre(g: Int) {
+        if (g == genre) return
+        genre = g
+        loadChart(true)
+    }
+
+    fun loadChart(reset: Boolean) {
+        if (tmdbKey.isBlank()) return
+        if (reset) {
+            chartGen++
+            chartItems.clear()
+            chartPage = 0
+            chartEnd = false
+            chartError = null
+            chartLoading = false
+        }
+        if (chartLoading || chartEnd) return
+        val gen = chartGen
+        val kind = chartKind
+        val c = chart
+        val g = genre
+        val next = chartPage + 1
+        chartLoading = true
+        chartError = null
+        viewModelScope.launch {
+            try {
+                val (list, pages) = withContext(Dispatchers.IO) { tmdb.chart(kind, c, g, next) }
+                if (gen != chartGen) return@launch
+                chartPage = next
+                val known = chartItems.mapTo(HashSet()) { it.type + it.id }
+                chartItems.addAll(list.filter { known.add(it.type + it.id) })
+                if (next >= pages || list.isEmpty()) chartEnd = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TmdbException) {
+                if (gen == chartGen) chartError = e.message
+            } finally {
+                if (gen == chartGen) chartLoading = false
+            }
+        }
+    }
+
+    /** Z žebříčku rovnou hledat na Webshare. */
+    fun searchFor(title: String, series: Boolean) {
+        cat = if (series) Cat.SERIALY else Cat.FILMY
+        tab = 0
+        search(title)
+    }
+
     // ---------- historie a oblíbené ----------
     fun removeHistory(q: String) {
         history.clear()
