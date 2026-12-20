@@ -16,6 +16,7 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - Material You barvy, světlý/tmavý motiv, adaptivní a tematická ikona, rozvržení na šířku a pro tablet
 - sdílení názvu z jiné aplikace (např. ČSFD) rovnou do hledání, zkratky na ikoně (Hledat, Oblíbené)
 - „Jiný přehrávač“ (např. VLC), stažení do složky Stažené, kopírování a poslání odkazu
+- pouštění na televizi přes Chromecast / Android TV s ovladačem v telefonu i v oznámení
 - oblíbené soubory, stav VIP
 
 ## Instalace

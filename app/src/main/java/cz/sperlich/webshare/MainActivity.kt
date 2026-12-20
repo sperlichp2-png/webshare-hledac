@@ -2,18 +2,23 @@
 
 package cz.sperlich.webshare
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -134,6 +139,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -150,6 +156,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Cast.init(this)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
@@ -224,14 +231,19 @@ fun App(vm: MainViewModel) {
                     )
                 }
             }
-            Box(
+            Column(
                 Modifier.weight(1f).fillMaxHeight()
                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-            ) { content() }
+            ) {
+                Box(Modifier.weight(1f)) { content() }
+                CastMiniBar()
+            }
         }
     } else {
         Scaffold(
             bottomBar = {
+                Column {
+                CastMiniBar()
                 NavigationBar {
                     TABS.forEachIndexed { i, t ->
                         NavigationBarItem(
@@ -240,10 +252,17 @@ fun App(vm: MainViewModel) {
                         )
                     }
                 }
+                }
             }
         ) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { content() } }
     }
     detail?.let { DetailSheet(vm, it) { detail = null } }
+    CastRemoteSheet()
+    val castMsg = Cast.message
+    val ctx = LocalContext.current
+    LaunchedEffect(castMsg) {
+        if (castMsg != null && !Cast.showRemote) Toast.makeText(ctx, castMsg, Toast.LENGTH_LONG).show()
+    }
 }
 
 // ======================= přihlášení =======================
@@ -674,6 +693,8 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
+    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val fav = vm.isFavorite(item.f.ident)
     val info by produceState<FileInfo?>(null, item.f.ident) {
         if (item.isVideo || item.isAudio) {
@@ -694,6 +715,18 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                 val type = if (kind == "download") "file_download" else "video_stream"
                 val link = withContext(Dispatchers.IO) { vm.api.fileLink(item.f.ident, type) }
                 when (kind) {
+                    "tv" -> {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
+                        val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+                        val media = CastMedia(
+                            url = link, title = item.title + ep, img = item.f.img,
+                            mime = Cast.mimeFor(item.f.type, item.isAudio), startMs = start, isAudio = item.isAudio,
+                        )
+                        if (!Cast.playOnConnected(media)) castMedia = media
+                    }
                     "play" -> {
                         val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                         ctx.startActivity(
@@ -808,6 +841,15 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                     Text("Přehrát", style = MaterialTheme.typography.titleMedium)
                 }
             }
+            if ((item.isVideo || item.isAudio) && Cast.available) {
+                FilledTonalButton(
+                    onClick = { act("tv") }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Text(if (Cast.connected) "📺  Pustit na ${Cast.deviceName}" else "📺  Pustit na televizi")
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { act("other") }, enabled = enabled, modifier = Modifier.weight(1f)) {
                     Text(if (item.isVideo || item.isAudio) "Jiný přehrávač" else "Otevřít")
@@ -833,4 +875,5 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
             }
         }
     }
+    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
 }
