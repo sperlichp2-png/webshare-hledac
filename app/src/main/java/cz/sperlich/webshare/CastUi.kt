@@ -41,6 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.KeyboardType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +60,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
     DisposableEffect(Unit) {
         Cast.startDiscovery()
         TvDiscovery.start(ctx)
+        TvDiscovery.scan(ctx)
         onDispose {
             Cast.stopDiscovery()
             TvDiscovery.stop()
@@ -83,12 +91,14 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                         },
                     )
                 }
-                if (Cast.devices.isEmpty() && TvDiscovery.targets.isEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                if (TvDiscovery.scanning && TvDiscovery.targets.isEmpty()) {
+                    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Hledám televize…")
+                        Text("Hledám Webshare hledač v televizi…", style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+                if (Cast.devices.isEmpty() && TvDiscovery.targets.isEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Televize musí být zapnutá a ve stejné Wi-Fi jako telefon.\n\n" +
@@ -100,10 +110,16 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                     )
                 }
                 if (Cast.devices.isNotEmpty()) {
+                    if (TvDiscovery.targets.isNotEmpty()) {
+                        Text(
+                            "Záložně přes Chromecast:", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                     Cast.devices.forEach { route ->
                         ListItem(
                             headlineContent = { Text(route.name, fontWeight = FontWeight.SemiBold) },
-                            supportingContent = { Text("Chromecast · ⚠ zvuk AC3/DTS nehraje") },
+                            supportingContent = { Text("Chromecast · když v TV běží Webshare hledač, převezme video on") },
                             leadingContent = { Text("📺", fontSize = 26.sp) },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                             modifier = Modifier.padding(vertical = 3.dp).clip(MaterialTheme.shapes.medium).clickable {
@@ -115,7 +131,45 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            var manual by remember { mutableStateOf(false) }
+            var ip by remember { mutableStateOf(TvDiscovery.savedHost(ctx)) }
+            var checking by remember { mutableStateOf(false) }
+            var err by remember { mutableStateOf<String?>(null) }
+            val scope = rememberCoroutineScope()
+            if (!manual) {
+                TextButton(onClick = { manual = true }) { Text("Zadat IP televize") }
+            } else {
+                Column(horizontalAlignment = Alignment.End) {
+                    OutlinedTextField(
+                        value = ip, onValueChange = { ip = it }, singleLine = true,
+                        label = { Text("IP adresa televize") },
+                        placeholder = { Text("192.168.1.50") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    TextButton(
+                        enabled = !checking && ip.isNotBlank(),
+                        onClick = {
+                            checking = true
+                            err = null
+                            scope.launch {
+                                val host = ip.trim()
+                                val name = withContext(Dispatchers.IO) { TvDiscovery.probe(host) }
+                                checking = false
+                                if (name != null) {
+                                    TvDiscovery.saveManual(ctx, host)
+                                    Cast.playOnTvApp(TvTarget(name, host, TvReceiverService.PORT), media)
+                                    onDismiss()
+                                } else {
+                                    err = "Na téhle adrese Webshare hledač neodpovídá. Je v TV otevřený?"
+                                }
+                            }
+                        },
+                    ) { Text(if (checking) "Zkouším…" else "Pustit na této TV") }
+                }
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
     )
 }

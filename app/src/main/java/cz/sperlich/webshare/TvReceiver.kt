@@ -36,7 +36,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -324,6 +326,9 @@ private fun TvScreen(name: String, ips: List<String>) {
             )
             Text("Webshare hledač", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
             Text("✅ Televize je připravená", fontSize = 26.sp, color = cs.primary, fontWeight = FontWeight.SemiBold)
+            if (ips.isNotEmpty()) {
+                Text("IP adresa televize: ${ips.joinToString(", ")}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
+            }
             Spacer(Modifier.height(8.dp))
             Text(
                 "V telefonu otevři film a zvol 📺 Pustit na televizi → „$name“.\n" +
@@ -331,8 +336,7 @@ private fun TvScreen(name: String, ips: List<String>) {
                 fontSize = 20.sp, textAlign = TextAlign.Center, color = cs.onBackground,
             )
             Text(
-                "Přijímač se spouští sám po zapnutí televize, appku tu nemusíš nechávat otevřenou." +
-                    if (ips.isNotEmpty()) "\nAdresa v síti: ${ips.joinToString(", ")}" else "",
+                "Přijímač se spouští sám po zapnutí televize, appku tu nemusíš nechávat otevřenou.",
                 fontSize = 16.sp, textAlign = TextAlign.Center, color = cs.onSurfaceVariant,
             )
         }
@@ -342,6 +346,70 @@ private fun TvScreen(name: String, ips: List<String>) {
 /** Hledání televizí s Webshare hledačem v místní síti (na telefonu). */
 object TvDiscovery {
     val targets = mutableStateListOf<TvTarget>()
+    var scanning by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    private val probeHttp = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .readTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Zeptá se adresy, jestli na ní běží Webshare hledač v TV. Vrátí jeho jméno, nebo null. */
+    fun probe(host: String, port: Int = TvReceiverService.PORT): String? = try {
+        val req = okhttp3.Request.Builder().url("http://$host:$port/info").build()
+        probeHttp.newCall(req).execute().use { r ->
+            val j = JSONObject(r.body?.string() ?: "{}")
+            if (j.optBoolean("ok")) j.optString("name").ifEmpty { host } else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun add(t: TvTarget) {
+        main.post {
+            if (targets.none { it.host == t.host }) {
+                targets.removeAll { it.name == t.name }
+                targets.add(t)
+            }
+        }
+    }
+
+    fun saveManual(ctx: Context, host: String) {
+        ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).edit().putString("tv_ip", host.trim()).apply()
+    }
+
+    fun savedHost(ctx: Context): String =
+        ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).getString("tv_ip", "") ?: ""
+
+    /**
+     * Projde domácí síť (stejný rozsah adres jako telefon) a najde televize s appkou.
+     * Funguje i tam, kde router blokuje automatické ohlášení (mDNS).
+     */
+    fun scan(ctx: Context) {
+        if (scanning) return
+        scanning = true
+        val app = ctx.applicationContext
+        Thread {
+            try {
+                val saved = savedHost(app)
+                if (saved.isNotEmpty()) probe(saved)?.let { add(TvTarget(it, saved, TvReceiverService.PORT)) }
+                val prefixes = localIps().filter { it.startsWith("192.168.") || it.startsWith("10.") || it.startsWith("172.") }
+                    .map { it.substringBeforeLast('.') }.distinct()
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(48)
+                prefixes.forEach { pre ->
+                    for (i in 1..254) {
+                        val host = "$pre.$i"
+                        pool.execute { probe(host)?.let { add(TvTarget(it, host, TvReceiverService.PORT)) } }
+                    }
+                }
+                pool.shutdown()
+                pool.awaitTermination(25, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                // ignorovat
+            } finally {
+                main.post { scanning = false }
+            }
+        }.start()
+    }
     private var nsd: NsdManager? = null
     private var listener: NsdManager.DiscoveryListener? = null
     private val queue = ArrayDeque<NsdServiceInfo>()

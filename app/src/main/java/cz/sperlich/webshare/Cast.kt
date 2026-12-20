@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
+import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
@@ -263,6 +264,29 @@ object Cast {
 
     // ---------- přehrání ----------
     fun play(route: MediaRouter.RouteInfo?, media: CastMedia) {
+        // Když v téhle televizi běží Webshare hledač, převezme video on (umí zvuk AC3/DTS i MKV).
+        val ip = route?.let {
+            try {
+                CastDevice.getFromBundle(it.extras)?.inetAddress?.hostAddress
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (route != null && ip != null) {
+            connecting = true
+            deviceName = route.name
+            scope.launch {
+                val name = withContext(Dispatchers.IO) { TvDiscovery.probe(ip) }
+                connecting = false
+                if (name != null) playOnTvApp(TvTarget(route.name, ip, TvReceiverService.PORT), media)
+                else playChromecast(route, media)
+            }
+            return
+        }
+        playChromecast(route, media)
+    }
+
+    private fun playChromecast(route: MediaRouter.RouteInfo?, media: CastMedia) {
         message = null
         pending = media
         val session = castContext?.sessionManager?.currentCastSession
