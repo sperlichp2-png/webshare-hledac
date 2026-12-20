@@ -2,6 +2,7 @@ package cz.sperlich.webshare
 
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -45,7 +46,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -90,6 +95,13 @@ class PlayerActivity : ComponentActivity() {
             "🔄 Výška" to "Na výšku",
             "🔄 Auto" to "Otáčí se podle toho, jak držíš telefon",
         )
+        /** Zesílení středového kanálu (dialogy) při smíchání 5.1/7.1 do stereo – jako v Kodi. */
+        private val CENTER_LEVELS = listOf(
+            "Vypnuto" to 0f,
+            "Mírné (+3 dB)" to 1.0f,
+            "Střední (+6 dB)" to 1.41f,
+            "Silné (+9 dB)" to 2.0f,
+        )
         private val BOOSTS = listOf("Vypnuto" to 0, "+4 dB" to 400, "+8 dB" to 800, "+12 dB" to 1200)
     }
 
@@ -108,6 +120,7 @@ class PlayerActivity : ComponentActivity() {
     private var inPip = false
     private var isTv = false
     private var retries = 0
+    private var pendingStart: Long? = null
     private var zoomed = false
     private var enhancer: LoudnessEnhancer? = null
     private var boost = 0
@@ -546,7 +559,20 @@ class PlayerActivity : ComponentActivity() {
     // ---------------- přehrávač ----------------
     private fun createPlayer(savedInstanceState: Bundle?) {
         // FFmpeg dekodér: zvuk AC3, E-AC3, DTS, TrueHD hraje i tam, kde to telefon/TV sám neumí.
-        val renderers = DefaultRenderersFactory(this)
+        val centerGain = prefs.getFloat("stred", 0f)
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink? {
+                val b = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                if (centerGain > 0f) b.setAudioProcessors(arrayOf(buildMixer(centerGain)))
+                return b.build()
+            }
+        }
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         // Větší vyrovnávací paměť a delší časové limity – spolehlivější načítání z Webshare.
@@ -572,8 +598,10 @@ class PlayerActivity : ComponentActivity() {
         p.setMediaItem(buildMediaItem())
 
         val startExtra = intent.getLongExtra(EXTRA_START, -1L)
-        val saved = savedInstanceState?.getLong("pos")
+        val recreated = pendingStart != null
+        val saved = pendingStart ?: savedInstanceState?.getLong("pos")
             ?: if (startExtra >= 0) startExtra else if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
+        pendingStart = null
         if (saved > 0) p.seekTo(saved)
 
         p.addListener(object : Player.Listener {
@@ -631,7 +659,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        if (savedInstanceState == null && saved > 0) {
+        if (!recreated && savedInstanceState == null && saved > 0) {
             Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -665,6 +693,98 @@ class PlayerActivity : ComponentActivity() {
             "seek" -> p.seekTo(j.optLong("value").coerceAtLeast(0L))
             "stop" -> finish()
         }
+    }
+
+    // ---------------- zvýraznění dialogů (středový kanál) ----------------
+    /**
+     * Smíchá 5.1 / 7.1 do stereo se zesíleným středem (dialogy). Ostatní počty kanálů nechá beze změny.
+     * Pořadí kanálů: FL, FR, FC, LFE, BL, BR (+ SL, SR u 7.1).
+     */
+    private fun buildMixer(g: Float): ChannelMixingAudioProcessor {
+        val m = ChannelMixingAudioProcessor()
+        val s = 0.707f
+        for (n in 1..8) {
+            when (n) {
+                6 -> {
+                    val div = maxOf(1f, (1f + g + s) / 1.5f)
+                    m.putChannelMixingMatrix(
+                        ChannelMixingMatrix(
+                            6, 2,
+                            floatArrayOf(
+                                1f / div, 0f,      // FL
+                                0f, 1f / div,      // FR
+                                g / div, g / div,  // FC – dialogy
+                                0f, 0f,            // LFE
+                                s / div, 0f,       // BL
+                                0f, s / div,       // BR
+                            ),
+                        )
+                    )
+                }
+                8 -> {
+                    val div = maxOf(1f, (1f + g + 2 * s) / 1.5f)
+                    m.putChannelMixingMatrix(
+                        ChannelMixingMatrix(
+                            8, 2,
+                            floatArrayOf(
+                                1f / div, 0f,
+                                0f, 1f / div,
+                                g / div, g / div,
+                                0f, 0f,
+                                s / div, 0f,
+                                0f, s / div,
+                                s / div, 0f,
+                                0f, s / div,
+                            ),
+                        )
+                    )
+                }
+                else -> m.putChannelMixingMatrix(ChannelMixingMatrix.create(n, n))
+            }
+        }
+        return m
+    }
+
+    /** Znovu vytvoří přehrávač (např. po změně zvýraznění dialogů) a pokračuje na stejném místě. */
+    private fun recreatePlayer() {
+        val p = player ?: return
+        val playing = p.playWhenReady
+        pendingStart = p.currentPosition
+        try {
+            enhancer?.release()
+        } catch (e: Exception) {
+            // ignorovat
+        }
+        enhancer = null
+        session?.release()
+        session = null
+        playerView.player = null
+        p.release()
+        player = null
+        createPlayer(null)
+        player?.playWhenReady = playing
+    }
+
+    private fun centerDialog() {
+        val cur = prefs.getFloat("stred", 0f)
+        dialog()
+            .setTitle("Zvýraznit dialogy (středový kanál)")
+            .setSingleChoiceItems(
+                CENTER_LEVELS.map { it.first }.toTypedArray(),
+                CENTER_LEVELS.indexOfFirst { it.second == cur }.coerceAtLeast(0),
+            ) { d, which ->
+                d.dismiss()
+                val v = CENTER_LEVELS[which].second
+                if (v == cur) return@setSingleChoiceItems
+                prefs.edit().putFloat("stred", v).apply()
+                recreatePlayer()
+                flash(
+                    if (v > 0f) "Dialogy zvýrazněny: ${CENTER_LEVELS[which].first} (platí pro zvuk 5.1 a 7.1)"
+                    else "Zvýraznění dialogů vypnuto"
+                )
+            }
+            .setNegativeButton("Zavřít", null)
+            .show()
     }
 
     // ---------------- zvuk ----------------
@@ -715,6 +835,8 @@ class PlayerActivity : ComponentActivity() {
                 if (!t.group.isTrackSupported(t.index)) "  (telefon neumí – zkus VLC)" else ""
         }.toMutableList()
         val selected = tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
+        val centerLabel = CENTER_LEVELS.firstOrNull { it.second == prefs.getFloat("stred", 0f) }?.first ?: "Vypnuto"
+        names.add("🗣 Zvýraznit dialogy: $centerLabel")
         names.add("🔈 Zesílení zvuku: ${BOOSTS.first { it.second == boost }.first}")
         dialog()
             .setTitle(if (tracks.isEmpty()) "Zvuk (stopy se ještě načítají)" else "Zvuková stopa")
@@ -728,6 +850,8 @@ class PlayerActivity : ComponentActivity() {
                         .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.index))
                         .build()
                     flash("Zvuk: ${trackName(t.group.getTrackFormat(t.index), which, true)}")
+                } else if (which == tracks.size) {
+                    centerDialog()
                 } else {
                     boostDialog()
                 }
