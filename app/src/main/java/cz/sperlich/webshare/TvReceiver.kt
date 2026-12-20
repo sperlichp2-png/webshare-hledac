@@ -68,6 +68,50 @@ data class TvTarget(val name: String, val host: String, val port: Int)
 object TvBridge {
     @Volatile
     var player: PlayerActivity? = null
+
+    /** Televize čeká na hlas z telefonu (čas požadavku). */
+    @Volatile
+    var voicePending = 0L
+
+    /** Kdy se naposledy ozval telefon s otevřenou appkou. */
+    @Volatile
+    var lastPhonePoll = 0L
+
+    val phoneReady: Boolean get() = System.currentTimeMillis() - lastPhonePoll < 6000
+
+    /** Požádá telefon o hlasový vstup. Vrátí false, když žádný telefon s appkou není připojený. */
+    fun requestPhoneVoice(): Boolean {
+        if (!phoneReady) return false
+        voicePending = System.currentTimeMillis()
+        return true
+    }
+}
+
+/** Provede v televizi hlasový příkaz, který nadiktoval telefon. */
+fun handleTvVoice(ctx: Context, text: String) {
+    when (val cmd = Voice.parse(text)) {
+        null -> Unit
+        is VoiceCmd.Search -> ctx.startActivity(
+            Intent(ctx, MainActivity::class.java)
+                .setAction(if (cmd.play) MainActivity.ACTION_VOICE_PLAY else Intent.ACTION_SEND)
+                .putExtra(Intent.EXTRA_TEXT, cmd.query)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        is VoiceCmd.Volume -> {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            repeat(2) {
+                am.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    if (cmd.up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI,
+                )
+            }
+        }
+        VoiceCmd.Pause -> TvBridge.player?.remote("pause", JSONObject())
+        VoiceCmd.Resume -> TvBridge.player?.remote("play", JSONObject())
+        is VoiceCmd.Seek -> TvBridge.player?.remote("seekby", JSONObject().put("value", cmd.deltaMs))
+        VoiceCmd.Stop -> TvBridge.player?.remote("stop", JSONObject())
+    }
 }
 
 fun isTvDevice(ctx: Context): Boolean =
@@ -294,6 +338,19 @@ class TvReceiverService : Service() {
                 )
             }
             JSONObject().put("ok", true).put("version", BuildConfig.VERSION_NAME)
+        }
+        "/voicewait" -> {
+            TvBridge.lastPhonePoll = System.currentTimeMillis()
+            val p = TvBridge.voicePending
+            if (p > 0 && System.currentTimeMillis() - p < 20_000) {
+                TvBridge.voicePending = 0L
+                JSONObject().put("ok", true).put("pending", true)
+            } else JSONObject().put("ok", true).put("pending", false)
+        }
+        "/voice" -> {
+            val text = j.optString("text")
+            if (text.isNotBlank()) onMain { handleTvVoice(this, text) }
+            JSONObject().put("ok", true)
         }
         "/status" -> onMain {
             TvBridge.player?.status() ?: JSONObject().put("ok", true).put("active", false)
@@ -573,6 +630,17 @@ object TvLink {
         }
         null
     }
+
+    /** Rychlý dotaz bez těla (např. /voicewait). */
+    suspend fun get(t: TvTarget, path: String): JSONObject? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val req = okhttp3.Request.Builder().url("http://${t.host}:${t.port}$path").build()
+                http.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
+            } catch (e: Exception) {
+                null
+            }
+        }
 
     suspend fun post(t: TvTarget, path: String, body: JSONObject): Boolean =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

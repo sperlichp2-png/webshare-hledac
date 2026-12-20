@@ -298,7 +298,6 @@ class PlayerActivity : ComponentActivity() {
             pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
         }
         pills.add(pill("🎧 Zvuk") { audioDialog() })
-        pills.add(pill("💬 Titulky") { subtitleDialog() })
         val zoomPill = pill(if (zoomed) "⤡ Celé" else "⤢ Vyplnit") {}
         zoomPill.setOnClickListener {
             zoomed = !zoomed
@@ -368,9 +367,13 @@ class PlayerActivity : ComponentActivity() {
             topMargin = dp(90)
         })
 
+        hookSubtitleButton()
         if (isTv) playerView.requestFocus()
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
-            if (vis == View.VISIBLE) hideBars()
+            if (vis == View.VISIBLE) {
+                hideBars()
+                hookSubtitleButton()
+            }
             syncTopBar.run()
         })
         // Horní lišta je vidět jen spolu s ovládáním přehrávače – kontrola každých 300 ms,
@@ -386,6 +389,15 @@ class PlayerActivity : ComponentActivity() {
             2 -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+    }
+
+    /** Ikona titulků ve spodní liště přehrávače otevře všechna nastavení titulků (i když video titulky nemá). */
+    private fun hookSubtitleButton() {
+        val b = playerView.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle) ?: return
+        b.setOnClickListener { subtitleDialog() }
+        b.isEnabled = true
+        b.alpha = 1f
+        b.visibility = View.VISIBLE
     }
 
     private fun flash(text: String) {
@@ -448,6 +460,11 @@ class PlayerActivity : ComponentActivity() {
      * šipka vlevo/vpravo přetočí o 10 s, tlačítka přehrávání fungují vždy.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Tlačítko mikrofonu na ovladači: poslouchat přes telefon s otevřenou appkou.
+        if (isTv && (event.keyCode == KeyEvent.KEYCODE_SEARCH || event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST)) {
+            if (event.action == KeyEvent.ACTION_DOWN && TvBridge.requestPhoneVoice()) flash("🎤 Mluv do telefonu…")
+            if (TvBridge.phoneReady) return true
+        }
         if (isTv && ::playerView.isInitialized) {
             val p = player
             if (p != null && playerView.dispatchMediaKeyEvent(event)) return true
@@ -648,6 +665,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) = updatePip()
 
             override fun onTracksChanged(tracks: Tracks) {
+                ui.post { hookSubtitleButton() }
                 // Upozornit, když vybraná zvuková stopa nejde v telefonu přehrát (typicky DTS).
                 val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 if (groups.isNotEmpty() && groups.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
@@ -699,6 +717,13 @@ class PlayerActivity : ComponentActivity() {
                 p.playWhenReady = !p.playWhenReady
             }
             "seek" -> p.seekTo(j.optLong("value").coerceAtLeast(0L))
+            "seekby" -> {
+                val d = j.optLong("value")
+                p.seekTo((p.currentPosition + d).coerceAtLeast(0L))
+                flash(if (d >= 0) "⏩ +${d / 1000} s" else "⏪ ${d / 1000} s")
+            }
+            "pause" -> p.playWhenReady = false
+            "play" -> p.playWhenReady = true
             "stop" -> finish()
         }
     }
@@ -924,6 +949,7 @@ class PlayerActivity : ComponentActivity() {
         names.addAll(tracks.mapIndexed { i, t -> trackName(t.group.getTrackFormat(t.index), i, false) })
         names.add("🔎 Hledat české titulky na Webshare…")
         names.add("🔠 Velikost titulků…")
+        names.add("🌓 Tmavé pozadí pod titulky: " + if (prefs.getBoolean("pozadi_titulku", false)) "zapnuto" else "vypnuto")
         val selected = if (off) 0 else 1 + tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
         dialog()
             .setTitle("Titulky")
@@ -944,7 +970,13 @@ class PlayerActivity : ComponentActivity() {
                         flash("Titulky: ${names[which]}")
                     }
                     which == tracks.size + 1 -> searchSubtitles()
-                    else -> sizeDialog()
+                    which == tracks.size + 2 -> sizeDialog()
+                    else -> {
+                        val on = !prefs.getBoolean("pozadi_titulku", false)
+                        prefs.edit().putBoolean("pozadi_titulku", on).apply()
+                        applySubtitleStyle()
+                        flash(if (on) "Tmavé pozadí pod titulky zapnuto" else "Tmavé pozadí pod titulky vypnuto")
+                    }
                 }
             }
             .setNegativeButton("Zavřít", null)

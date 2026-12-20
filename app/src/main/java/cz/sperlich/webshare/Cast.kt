@@ -103,6 +103,30 @@ object Cast {
     var showRemote by mutableStateOf(false)
 
     private var tv: TvTarget? = null
+    private var currentMedia: CastMedia? = null
+    private var lastRecord = 0L
+
+    /** Telefon si pamatuje průběh i u videa puštěného do televize (Pokračovat v přehrávání). */
+    private fun recordWatch(pos: Long, dur: Long) {
+        val m = currentMedia ?: return
+        val ctx = appCtx ?: return
+        if (m.ident.isEmpty() || m.adult || m.isAudio) return
+        val now = System.currentTimeMillis()
+        val nearEnd = dur > 0 && pos >= dur - 120_000
+        if (!nearEnd && now - lastRecord < 10_000) return
+        lastRecord = now
+        val pozice = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
+        if (pos > 30_000 && !nearEnd) {
+            pozice.putLong(m.ident, pos).apply()
+            WatchStore.upsert(
+                ctx,
+                Watch(m.ident, m.name.ifEmpty { m.title }, m.title, m.img, m.type, m.size, pos, if (dur > 0) dur else 0L, now),
+            )
+        } else if (nearEnd) {
+            pozice.remove(m.ident).apply()
+            WatchStore.remove(ctx, m.ident)
+        }
+    }
     val onTvApp: Boolean get() = tv != null
     val currentTv: TvTarget? get() = if (connected) tv else null
     private val scope = MainScope()
@@ -139,6 +163,8 @@ object Cast {
             }
         }
         tv = t
+        currentMedia = m
+        lastRecord = 0L
         deviceName = t.name
         title = m.title
         message = null
@@ -186,6 +212,7 @@ object Cast {
                         buffering = s.optBoolean("buffering")
                         position = s.optLong("pos")
                         s.optLong("dur").takeIf { it > 0 }?.let { duration = it }
+                        recordWatch(position, duration)
                     } else {
                         hasMedia = false
                         playing = false
@@ -330,6 +357,8 @@ object Cast {
         val m = pending ?: return
         val c = client ?: return
         pending = null
+        currentMedia = m
+        lastRecord = 0L
         val meta = MediaMetadata(if (m.isAudio) MediaMetadata.MEDIA_TYPE_MUSIC_TRACK else MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, m.title)
             putString(MediaMetadata.KEY_SUBTITLE, "PvS Cinema")
@@ -447,6 +476,7 @@ object Cast {
     private val progress = RemoteMediaClient.ProgressListener { pos, dur ->
         position = pos
         if (dur > 0) duration = dur
+        if (pos > 0) recordWatch(pos, dur)
     }
 
     private fun attach(s: CastSession) {

@@ -78,6 +78,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- navigace a vzhled ----------
     var tab by mutableIntStateOf(0)
     var focusSearch by mutableStateOf(false)
+    var voiceRequest by mutableIntStateOf(0)
+    var voicePlay by mutableStateOf<String?>(null)
     var themeMode by mutableIntStateOf(store.themeMode)
         private set
     var dynamicColor by mutableStateOf(store.dynamicColor)

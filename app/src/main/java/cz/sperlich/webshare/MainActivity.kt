@@ -155,9 +155,68 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SEARCH = "cz.sperlich.webshare.HLEDAT"
         const val ACTION_FAVORITES = "cz.sperlich.webshare.OBLIBENE"
         const val ACTION_UPDATE = "cz.sperlich.webshare.AKTUALIZOVAT"
+        const val ACTION_VOICE_PLAY = "cz.sperlich.webshare.HLAS_PUSTIT"
     }
 
     private val vm: MainViewModel by viewModels()
+
+    // ---- Telefon: poslouchá požadavky „mikrofon“ z televize a nadiktovaný text jí pošle zpět ----
+    private var voiceTv: TvTarget? = null
+    private var pollJob: kotlinx.coroutines.Job? = null
+    private val tvVoiceLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { r ->
+        val text = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        val t = voiceTv
+        if (r.resultCode == RESULT_OK && text != null && t != null) {
+            lifecycleScope.launch {
+                val ok = TvLink.post(t, "/voice", org.json.JSONObject().put("text", text))
+                Toast.makeText(this@MainActivity, if (ok) "📺 „$text“" else "Televize neodpověděla", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun startTvVoicePolling() {
+        if (isTvDevice(this)) return
+        pollJob?.cancel()
+        pollJob = lifecycleScope.launch {
+            while (true) {
+                val host = TvDiscovery.savedHost(this@MainActivity)
+                if (host.isNotEmpty()) {
+                    val t = TvTarget(TvDiscovery.savedName(this@MainActivity), host, TvReceiverService.PORT)
+                    val r = TvLink.get(t, "/voicewait")
+                    if (r?.optBoolean("pending") == true) {
+                        voiceTv = t
+                        try {
+                            tvVoiceLauncher.launch(
+                                Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "cs-CZ")
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "📺 Mluv pro televizi")
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(this@MainActivity, "Hlasové zadávání v telefonu chybí.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(1500)
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        pollJob?.cancel()
+    }
+
+    /** Televize: tlačítko mikrofonu na ovladači → mluvit do telefonu. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (isTvDevice(this) && (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST)) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) vm.voiceRequest++
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,6 +236,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.reloadWatching()
+        startTvVoicePolling()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -188,6 +248,7 @@ class MainActivity : ComponentActivity() {
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
             ACTION_FAVORITES -> vm.tab = 2
+            ACTION_VOICE_PLAY -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.voicePlay = it }
             ACTION_UPDATE -> lifecycleScope.launch {
                 Updater.check()
                 Updater.downloadAndInstall(this@MainActivity)
@@ -242,7 +303,24 @@ fun App(vm: MainViewModel) {
             }
         }
     }
-    val voice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
+    val localVoice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
+    val isTv = isTvDevice(ctx)
+    val voice: () -> Unit = {
+        if (isTv && TvBridge.requestPhoneVoice()) {
+            Toast.makeText(ctx, "🎤 Mluv do telefonu…", Toast.LENGTH_SHORT).show()
+        } else if (isTv && !TvBridge.phoneReady) {
+            Toast.makeText(ctx, "Otevři PvS Cinema v telefonu – mikrofon pak půjde přes něj. Zkouším mikrofon televize…", Toast.LENGTH_LONG).show()
+            localVoice()
+        } else localVoice()
+    }
+    LaunchedEffect(vm.voiceRequest) { if (vm.voiceRequest > 0) voice() }
+    LaunchedEffect(vm.voicePlay) {
+        vm.voicePlay?.let { q ->
+            detail = null
+            versions = VersionsRequest(q, null, q, series = false, autoPlay = "phone")
+            vm.voicePlay = null
+        }
+    }
     LaunchedEffect(Unit) {
         vm.refreshUser()
         Updater.checkOnce()
