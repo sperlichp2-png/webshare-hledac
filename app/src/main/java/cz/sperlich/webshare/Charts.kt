@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -94,7 +95,12 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
             info.totalItemsCount > 0 && last >= info.totalItemsCount - 9
         }
     }
-    LaunchedEffect(nearEnd, vm.chartItems.size) { if (nearEnd) vm.loadChart(false) }
+    val visible = vm.chartVisible()
+    val checking = vm.chartChecking()
+    LaunchedEffect(nearEnd, visible.size, checking) {
+        // Dotahovat další stránky, když je dole málo dostupných filmů (a dokončila se kontrola).
+        if (checking == 0 && (nearEnd || visible.size < 12)) vm.loadChart(false)
+    }
 
     // Záhlaví je součástí mřížky – při posouvání odjede a plakáty mají celý displej.
     LazyVerticalGrid(
@@ -141,6 +147,21 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
                     label = { it.label },
                     onClick = { vm.selectChart(it.id) },
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = vm.onlyAvailable,
+                        onClick = { vm.setOnlyAvail(!vm.onlyAvailable) },
+                        label = { Text(if (vm.onlyAvailable) "✔ Jen dostupné na Webshare" else "Jen dostupné na Webshare") },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                    )
+                    if (checking > 0) {
+                        Spacer(Modifier.width(10.dp))
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("ověřuji $checking…", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
                 if (vm.chart == "genre") {
                     val current = vm.genres().firstOrNull { it.first == vm.genre }?.second ?: "Vyber"
                     DropChip("🎭  Žánr: $current", active = true, modifier = Modifier.fillMaxWidth()) { close ->
@@ -157,8 +178,8 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
                 }
             }
         }
-        itemsIndexed(vm.chartItems, key = { _, it -> it.type + it.id }) { i, item ->
-            PosterCard(item, rank = i + 1) { onOpen(item) }
+        itemsIndexed(visible, key = { _, it -> it.type + it.id }) { i, item ->
+            PosterCard(item, rank = i + 1, versions = vm.chartAvail[item.type + item.id] ?: -1) { onOpen(item) }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
@@ -171,7 +192,8 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
                             OutlinedButton(onClick = { vm.saveTmdbKey("") }) { Text("Změnit klíč") }
                         }
                     }
-                    vm.chartItems.isEmpty() -> EmptyState("🎞️", "Prázdný žebříček", "Zkus jiný seznam nebo žánr.")
+                    visible.isEmpty() && checking > 0 -> Text("Ověřuji, co je na Webshare…", color = cs.onSurfaceVariant)
+                    visible.isEmpty() -> EmptyState("🎞️", "Nic dostupného", "Zkus jiný seznam nebo vypni „Jen dostupné na Webshare“.")
                 }
             }
         }
@@ -179,7 +201,7 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
 }
 
 @Composable
-fun PosterCard(item: TmdbItem, rank: Int, onClick: () -> Unit) {
+fun PosterCard(item: TmdbItem, rank: Int, versions: Int = -1, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         Box(
@@ -201,6 +223,23 @@ fun PosterCard(item: TmdbItem, rank: Int, onClick: () -> Unit) {
                     .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 1.dp),
             )
+            if (versions > 0) {
+                Text(
+                    "▶ $versions",
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
+                        .background(Color(0xCC1B5FBF), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            } else if (versions == 0) {
+                Text(
+                    "není",
+                    color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
+                        .background(Color(0xCC616161), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
             if (item.rating > 0) {
                 Text(
                     "★ %.1f".format(item.rating),

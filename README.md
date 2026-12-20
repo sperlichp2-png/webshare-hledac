@@ -23,6 +23,7 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - hlasové ovládání česky: 🎤 hledání, „pusť Pelíšky na televizi“ (najde a pustí nejlepší CZ verzi), „pauza“, „přetoč o 5 minut“, „hlasitěji“…
 - v televizi celá appka ovladatelná dálkovým ovladačem; z telefonu jde poslat text do TV a synchronizovat nastavení (přihlášení, klíč TMDB, vzhled)
 - hlavní stránka: Pokračovat v přehrávání (rozkoukané s postupem), dlaždice Historie / Žebříčky / Oblíbené; hledání pro dospělé se do historie neukládá
+- oblíbené ve vlastních složkách; žebříčky jen s filmy, které jsou opravdu na Webshare (bez trailerů)
 - oblíbené soubory, stav VIP
 
 ## Aktualizace

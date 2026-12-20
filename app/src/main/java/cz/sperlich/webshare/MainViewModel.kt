@@ -313,6 +313,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var chartPage = 0
     private var chartGen = 0
 
+    /** Počet verzí filmu na Webshare (bez trailerů): -1 = ověřuje se. */
+    val chartAvail = mutableStateMapOf<String, Int>()
+    var onlyAvailable by mutableStateOf(store.onlyAvailable)
+        private set
+    private val availSem = kotlinx.coroutines.sync.Semaphore(4)
+
+    fun setOnlyAvail(on: Boolean) {
+        onlyAvailable = on
+        store.onlyAvailable = on
+    }
+
+    fun chartVisible(): List<TmdbItem> =
+        if (onlyAvailable) chartItems.filter { (chartAvail[it.type + it.id] ?: -1) > 0 } else chartItems.toList()
+
+    fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) < 0 }
+
+    private fun countOnWebshare(t: TmdbItem): Int {
+        fun count(title: String): Int {
+            if (title.isBlank()) return 0
+            val q = normTitle(title)
+            return api.search(title, "video", "", 40, 0).files.map { Item.of(it) }.count { i ->
+                i.isVideo && !NameParser.isTrailer(i.f.name, i.f.size) &&
+                    (if (t.type == "tv") i.isSeries else !i.isSeries || i.episode == null) &&
+                    normTitle(i.title).let { x -> x.contains(q) || (q.contains(x) && x.length > 2) }
+            }
+        }
+        val a = count(t.title)
+        return if (a == 0 && t.original.isNotEmpty() && t.original != t.title) count(t.original) else a
+    }
+
+    private fun checkAvailability(list: List<TmdbItem>) {
+        list.forEach { t ->
+            val key = t.type + t.id
+            if (chartAvail.containsKey(key)) return@forEach
+            chartAvail[key] = -1
+            viewModelScope.launch {
+                availSem.acquire()
+                try {
+                    val n = try {
+                        withContext(Dispatchers.IO) { countOnWebshare(t) }
+                    } catch (e: Exception) {
+                        0
+                    }
+                    chartAvail[key] = n
+                } finally {
+                    availSem.release()
+                }
+            }
+        }
+    }
+
     fun charts(): List<ChartDef> = Tmdb.CHARTS.filter { chartKind == "movie" || !it.movieOnly }
     fun genres(): List<Pair<Int, String>> = if (chartKind == "movie") Tmdb.MOVIE_GENRES else Tmdb.TV_GENRES
 
@@ -368,7 +419,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (gen != chartGen) return@launch
                 chartPage = next
                 val known = chartItems.mapTo(HashSet()) { it.type + it.id }
-                chartItems.addAll(list.filter { known.add(it.type + it.id) })
+                val fresh = list.filter { known.add(it.type + it.id) }
+                chartItems.addAll(fresh)
+                checkAvailability(fresh)
                 if (next >= pages || list.isEmpty()) chartEnd = true
             } catch (e: CancellationException) {
                 throw e
@@ -401,6 +454,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun isFavorite(ident: String) = favorites.any { it.ident == ident }
 
     fun isAdultFavorite(f: WsFile) = f.adult || NameParser.looksAdult(f.name)
+
+    // ---------- složky oblíbených ----------
+    val folders = mutableStateListOf<String>().apply { addAll(store.folders()) }
+
+    fun addFolder(name: String): String {
+        val n = name.trim().take(40)
+        if (n.isNotEmpty() && n !in folders) {
+            folders.add(n)
+            store.saveFolders(folders.toList())
+        }
+        return n
+    }
+
+    fun deleteFolder(name: String) {
+        folders.remove(name)
+        store.saveFolders(folders.toList())
+        for (i in favorites.indices) if (favorites[i].folder == name) favorites[i] = favorites[i].copy(folder = "")
+        store.saveFavorites(favorites.toList())
+    }
+
+    fun favoriteFolder(ident: String): String? = favorites.firstOrNull { it.ident == ident }?.folder
+
+    /** Přidá do oblíbených do zvolené složky, nebo přesune do jiné složky. */
+    fun setFavorite(f: WsFile, folder: String) {
+        val i = favorites.indexOfFirst { it.ident == f.ident }
+        val adult = f.adult || cat == Cat.EROTIKA || NameParser.looksAdult(f.name)
+        if (i >= 0) favorites[i] = favorites[i].copy(folder = folder)
+        else favorites.add(0, f.copy(adult = adult, folder = folder))
+        store.saveFavorites(favorites.toList())
+    }
+
+    fun removeFavorite(ident: String) {
+        favorites.removeAll { it.ident == ident }
+        store.saveFavorites(favorites.toList())
+    }
 
     fun toggleFavorite(f: WsFile) {
         val i = favorites.indexOfFirst { it.ident == f.ident }

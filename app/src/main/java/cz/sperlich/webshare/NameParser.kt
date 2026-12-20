@@ -49,6 +49,12 @@ object NameParser {
         "xxx", "porn", "porno", "pornhub", "erotika", "erotic", "eroticky", "erotik", "hentai", "milf", "nsfw", "18plus",
     )
 
+    private val TRAILER_T = setOf("trailer", "teaser", "upoutavka", "ukazka", "sample", "preview", "promo", "making", "featurette")
+
+    /** Trailer, ukázka nebo moc malé video – nepočítá se jako stream filmu. */
+    fun isTrailer(name: String, size: Long): Boolean =
+        tokens(name).any { it in TRAILER_T } || (size in 1 until 120L * 1024 * 1024)
+
     /** Soubor podle názvu vypadá jako obsah pro dospělé. */
     fun looksAdult(name: String): Boolean = tokens(name).any { it in ADULT_T }
 

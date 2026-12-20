@@ -25,6 +25,8 @@ data class WsFile(
     val password: Boolean = false,
     /** Uložené do oblíbených ze sekce pro dospělé. */
     val adult: Boolean = false,
+    /** Vlastní složka v oblíbených ("" = bez složky). */
+    val folder: String = "",
 )
 
 data class AudioTrack(val format: String, val channels: Int, val lang: String)

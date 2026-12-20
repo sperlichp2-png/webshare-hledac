@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -746,12 +747,20 @@ fun HistoryList(vm: MainViewModel) {
 // ======================= oblíbené =======================
 @Composable
 fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
-    // Dvě složky: běžné oblíbené a 🔞 pro dospělé (jen když je obsah 18+ povolený).
-    var folder by rememberSaveable { mutableIntStateOf(0) }
+    // Složky: "" = všechny bez složky, vlastní složky podle názvu, ADULT = 🔞 pro dospělé.
+    val ADULT = "\u0000adult"
+    var folder by rememberSaveable { mutableStateOf("") }
+    var newFolder by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (!vm.showAdult && folder == ADULT) folder = ""
+    if (folder != "" && folder != ADULT && folder !in vm.folders) folder = ""
     val normal = vm.favorites.filter { !vm.isAdultFavorite(it) }
     val adult = if (vm.showAdult) vm.favorites.filter { vm.isAdultFavorite(it) } else emptyList()
-    if (!vm.showAdult) folder = 0
-    val list = if (folder == 1) adult else normal
+    val list = when (folder) {
+        ADULT -> adult
+        "" -> normal.filter { it.folder.isEmpty() || it.folder !in vm.folders }
+        else -> normal.filter { it.folder == folder }
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 340.dp),
         modifier = Modifier.fillMaxSize(),
@@ -765,26 +774,34 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                     "Oblíbené", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                 )
-                if (vm.showAdult) {
-                    val folders = listOf("❤️  Oblíbené (${normal.size})", "🔞  Pro dospělé (${adult.size})")
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        folders.forEachIndexed { i, label ->
-                            SegmentedButton(
-                                selected = folder == i,
-                                onClick = { folder = i },
-                                shape = SegmentedButtonDefaults.itemShape(index = i, count = folders.size),
-                            ) { Text(label, maxLines = 1) }
-                        }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val chip: @Composable (String, String) -> Unit = { key, label ->
+                        FilterChip(
+                            selected = folder == key, onClick = { folder = key }, label = { Text(label) },
+                            shape = RoundedCornerShape(50), modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                        )
+                    }
+                    chip("", "❤️ Oblíbené (${normal.count { it.folder.isEmpty() || it.folder !in vm.folders }})")
+                    vm.folders.forEach { f -> chip(f, "📁 $f (${normal.count { it.folder == f }})") }
+                    if (vm.showAdult) chip(ADULT, "🔞 Pro dospělé (${adult.size})")
+                    AssistChip(
+                        onClick = { newFolder = true }, label = { Text("＋ Nová složka") },
+                        shape = RoundedCornerShape(50), modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                    )
+                }
+                if (folder != "" && folder != ADULT) {
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text("Smazat složku „$folder“", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         }
         if (list.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                if (folder == 1) {
-                    EmptyState("🔞", "Složka je prázdná", "Sem se samy řadí oblíbené z kategorie Erotika.")
-                } else {
-                    EmptyState("❤️", "Zatím žádné oblíbené", "V detailu souboru klepni na „Do oblíbených“.")
+                when (folder) {
+                    ADULT -> EmptyState("🔞", "Složka je prázdná", "Sem se samy řadí oblíbené z kategorie Erotika.")
+                    "" -> EmptyState("❤️", "Zatím žádné oblíbené", "V detailu souboru klepni na „Do oblíbených“ a vyber složku.")
+                    else -> EmptyState("📁", "Složka je prázdná", "V detailu souboru zvol „Do oblíbených“ a tuhle složku.")
                 }
             }
         }
@@ -793,6 +810,85 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
             ResultCard(item, fav = false, modifier = Modifier.animateItem()) { onOpen(item) }
         }
     }
+    if (newFolder) NewFolderDialog(vm, onDone = { name -> if (name != null) folder = name; newFolder = false })
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Smazat složku „$folder“?") },
+            text = { Text("Položky ze složky se nesmažou, přesunou se do Oblíbených bez složky.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteFolder(folder)
+                    folder = ""
+                    confirmDelete = false
+                }) { Text("Smazat", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Zrušit") } },
+        )
+    }
+}
+
+@Composable
+fun NewFolderDialog(vm: MainViewModel, onDone: (String?) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text("📁 Nová složka") },
+        text = {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it }, singleLine = true,
+                label = { Text("Název (např. Pohádky, Na víkend)") },
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { onDone(vm.addFolder(name)) }) { Text("Vytvořit") }
+        },
+        dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Zrušit") } },
+    )
+}
+
+/** Tlačítko oblíbených v detailu: výběr složky při přidání, přesun nebo odebrání. */
+@Composable
+fun FavoriteButton(vm: MainViewModel, f: WsFile) {
+    val current = vm.favoriteFolder(f.ident)
+    var newFolder by remember { mutableStateOf(false) }
+    val adult = vm.cat == Cat.EROTIKA || NameParser.looksAdult(f.name)
+    Box(Modifier.fillMaxWidth()) {
+        DropChip(
+            if (current == null) "🤍  Do oblíbených" else "❤️  V oblíbených" + if (current.isNotEmpty()) " · 📁 $current" else "",
+            active = current != null,
+            modifier = Modifier.fillMaxWidth(),
+        ) { close ->
+            if (adult) {
+                DropdownMenuItem(text = { Text("🔞 Pro dospělé") }, onClick = { close(); vm.setFavorite(f, "") })
+            } else {
+                DropdownMenuItem(
+                    text = { Text("❤️ Oblíbené (bez složky)") },
+                    onClick = { close(); vm.setFavorite(f, "") },
+                    trailingIcon = { if (current == "") Icon(Icons.Filled.Check, null) },
+                )
+                vm.folders.forEach { name ->
+                    DropdownMenuItem(
+                        text = { Text("📁 $name") },
+                        onClick = { close(); vm.setFavorite(f, name) },
+                        trailingIcon = { if (current == name) Icon(Icons.Filled.Check, null) },
+                    )
+                }
+                DropdownMenuItem(text = { Text("＋ Nová složka…") }, onClick = { close(); newFolder = true })
+            }
+            if (current != null) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Odebrat z oblíbených", color = MaterialTheme.colorScheme.error) },
+                    onClick = { close(); vm.removeFavorite(f.ident) },
+                )
+            }
+        }
+    }
+    if (newFolder) NewFolderDialog(vm, onDone = { name ->
+        if (name != null) vm.setFavorite(f, name)
+        newFolder = false
+    })
 }
 
 // ======================= účet a nastavení =======================
@@ -1168,11 +1264,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                     Text("Poslat")
                 }
             }
-            OutlinedButton(onClick = { vm.toggleFavorite(item.f) }, modifier = Modifier.fillMaxWidth()) {
-                Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (fav) "Odebrat z oblíbených" else "Do oblíbených")
-            }
+            FavoriteButton(vm, item.f)
         }
     }
     castMedia?.let { m -> CastPicker(m) { castMedia = null } }

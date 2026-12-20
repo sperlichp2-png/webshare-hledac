@@ -126,6 +126,10 @@ class PlayerActivity : ComponentActivity() {
     private var isTv = false
     private var retries = 0
     private var pendingStart: Long? = null
+    private var topSuppressed = false
+    private var lastBack = 0L
+    private var seekTotal = 0L
+    private var lastSeek = 0L
     private var zoomed = false
     private var enhancer: LoudnessEnhancer? = null
     private var boost = 0
@@ -145,12 +149,50 @@ class PlayerActivity : ComponentActivity() {
     private val syncTopBar: Runnable = object : Runnable {
         override fun run() {
             if (!::topBar.isInitialized || !::playerView.isInitialized) return
-            val show = !inPip && playerView.isControllerFullyVisible
+            val controller = playerView.isControllerFullyVisible
+            if (!controller) topSuppressed = false
+            val show = !inPip && controller && !topSuppressed
             val want = if (show) View.VISIBLE else View.GONE
             if (topBar.visibility != want) topBar.visibility = want
             ui.removeCallbacks(this)
             if (!isFinishing) ui.postDelayed(this, 300)
         }
+    }
+
+    /** Průběžné ukládání pozice (Pokračovat ve sledování) – i když se appka zavře nečekaně. */
+    private val autoSave: Runnable = object : Runnable {
+        override fun run() {
+            if (player?.isPlaying == true) savePosition()
+            if (!isFinishing) ui.postDelayed(this, 15_000)
+        }
+    }
+
+    /**
+     * Zpět: 1) schová horní menu (zůstane posuvník s časem a pauza), 2) schová i ovládání,
+     * 3) film se vypne až po dvojím stisku Zpět.
+     */
+    private fun setupBack() {
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (inPip) {
+                    finish()
+                    return
+                }
+                when {
+                    topBar.visibility == View.VISIBLE -> {
+                        topSuppressed = true
+                        topBar.visibility = View.GONE
+                        hideSliders.run()
+                    }
+                    playerView.isControllerFullyVisible -> playerView.hideController()
+                    System.currentTimeMillis() - lastBack < 2500 -> finish()
+                    else -> {
+                        lastBack = System.currentTimeMillis()
+                        flash("Pro ukončení stiskni Zpět ještě jednou")
+                    }
+                }
+            }
+        })
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
@@ -185,6 +227,8 @@ class PlayerActivity : ComponentActivity() {
         buildViews()
         hideBars()
         createPlayer(savedInstanceState)
+        setupBack()
+        ui.postDelayed(autoSave, 15_000)
     }
 
     // ---------------- rozhraní ----------------
@@ -400,6 +444,18 @@ class PlayerActivity : ComponentActivity() {
         b.visibility = View.VISIBLE
     }
 
+    /** Přetočí o delta a ukáže součet opakovaných stisků (např. ⏩ +40 s). */
+    private fun seekBy(delta: Long) {
+        val p = player ?: return
+        val now = System.currentTimeMillis()
+        seekTotal = if (now - lastSeek < 1800 && (seekTotal >= 0) == (delta >= 0)) seekTotal + delta else delta
+        lastSeek = now
+        p.seekTo((p.currentPosition + delta).coerceAtLeast(0L))
+        val secs = kotlin.math.abs(seekTotal) / 1000
+        val txt = if (secs >= 60) hms(secs) else "$secs s"
+        flash(if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt")
+    }
+
     private fun flash(text: String) {
         hint.text = text
         hint.visibility = View.VISIBLE
@@ -471,13 +527,11 @@ class PlayerActivity : ComponentActivity() {
             if (!playerView.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        p?.seekBack()
-                        flash("⏪ −10 s")
+                        seekBy(-10_000)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        p?.seekForward()
-                        flash("⏩ +10 s")
+                        seekBy(10_000)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
@@ -716,12 +770,8 @@ class PlayerActivity : ComponentActivity() {
                 if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
                 p.playWhenReady = !p.playWhenReady
             }
-            "seek" -> p.seekTo(j.optLong("value").coerceAtLeast(0L))
-            "seekby" -> {
-                val d = j.optLong("value")
-                p.seekTo((p.currentPosition + d).coerceAtLeast(0L))
-                flash(if (d >= 0) "⏩ +${d / 1000} s" else "⏪ ${d / 1000} s")
-            }
+            "seek" -> seekBy(j.optLong("value").coerceAtLeast(0L) - p.currentPosition)
+            "seekby" -> seekBy(j.optLong("value"))
             "pause" -> p.playWhenReady = false
             "play" -> p.playWhenReady = true
             "stop" -> finish()

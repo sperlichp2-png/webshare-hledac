@@ -203,7 +203,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     val a = vm.api.search(req.query, "video", "", 100, 0).files
                     val b = if (a.size >= 100) vm.api.search(req.query, "video", "", 100, 100).files else emptyList()
                     (a + b).distinctBy { it.ident }
-                }.map { Item.of(it) }.filter { it.isVideo }
+                }.map { Item.of(it) }.filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
                 val q = normTitle(req.query)
                 val matching = found.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }
                 items = (matching.ifEmpty { found }).let { list ->

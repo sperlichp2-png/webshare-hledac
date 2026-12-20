@@ -68,6 +68,22 @@ class Storage(ctx: Context) {
             prefs.edit().putBoolean("barvy_tapeta", v).apply()
         }
 
+    // ---------- složky oblíbených ----------
+    fun folders(): List<String> {
+        val arr = JSONArray(prefs.getString("slozky", "[]") ?: "[]")
+        return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
+    fun saveFolders(list: List<String>) {
+        prefs.edit().putString("slozky", JSONArray(list).toString()).apply()
+    }
+
+    var onlyAvailable: Boolean
+        get() = prefs.getBoolean("jen_dostupne", true)
+        set(v) {
+            prefs.edit().putBoolean("jen_dostupne", v).apply()
+        }
+
     // ---------- historie ----------
     fun history(): List<String> {
         val arr = JSONArray(prefs.getString("historie", "[]") ?: "[]")
@@ -105,6 +121,7 @@ class Storage(ctx: Context) {
                 negative = o.optInt("neg"),
                 password = o.optBoolean("pw"),
                 adult = o.optBoolean("adult"),
+                folder = o.optString("folder"),
             )
         }.filter { it.ident.isNotEmpty() }
     }
@@ -116,7 +133,7 @@ class Storage(ctx: Context) {
                 JSONObject()
                     .put("ident", f.ident).put("name", f.name).put("type", f.type).put("size", f.size)
                     .put("img", f.img).put("pos", f.positive).put("neg", f.negative).put("pw", f.password)
-                    .put("adult", f.adult)
+                    .put("adult", f.adult).put("folder", f.folder)
             )
         }
         prefs.edit().putString("oblibene", arr.toString()).apply()

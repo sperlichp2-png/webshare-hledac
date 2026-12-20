@@ -328,12 +328,25 @@ fun HomeScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
             MenuTile("❤️", "Oblíbené", "${vm.favorites.count { !vm.isAdultFavorite(it) }} položek", Modifier.weight(1f)) { vm.tab = 2 }
         }
         if (vm.watching.isNotEmpty()) {
+            val series = vm.watching.filter { NameParser.episode(it.name) != null || NameParser.seasonPack(it.name) }
+            val movies = vm.watching.filter { it !in series }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionTitle("▶️ Pokračovat v přehrávání", Modifier.weight(1f))
-                if (vm.watching.size > 3) TextButton(onClick = { showContinue = true }) { Text("Zobrazit vše (${vm.watching.size})") }
-                else TextButton(onClick = { showContinue = true }) { Text("Upravit") }
+                Text(
+                    "Pokračovat ve sledování", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { showContinue = true }) {
+                    Text(if (vm.watching.size > 6) "Vše (${vm.watching.size})" else "Upravit")
+                }
             }
-            vm.watching.take(3).forEach { w -> ContinueCard(vm, w, onOpen) }
+            if (movies.isNotEmpty()) {
+                SectionTitle("🎬 Filmy")
+                movies.take(3).forEach { w -> ContinueCard(vm, w, onOpen) }
+            }
+            if (series.isNotEmpty()) {
+                SectionTitle("📺 Seriály")
+                series.take(3).forEach { w -> ContinueCard(vm, w, onOpen) }
+            }
         } else {
             Spacer(Modifier.height(8.dp))
             EmptyState(
