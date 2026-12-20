@@ -73,6 +73,9 @@ data class TitleGroup(
 ) {
     val qualities get() = NameParser.QUALITIES.filter { q -> items.any { it.quality == q } }
     val langs get() = NameParser.LANGS.filter { l -> items.any { it.lang == l } }
+    val isSeries get() = episode == null && items.any { it.isSeries }
+    val seasons get() = items.mapNotNull { seasonOf(it) }.toSet().size
+    val episodes get() = items.mapNotNull { i -> i.episode }.toSet().size
     val best get() = items.maxByOrNull { (4 - QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 4 else r }) * 1_000_000L + it.f.size / 1_000_000 } ?: items.first()
 }
 
@@ -81,13 +84,24 @@ val QUALITY_RANK = listOf("4K", "1080p", "720p", "SD", "")
 fun normTitle(s: String) =
     NameParser.stripDiacritics(s).lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
 
+private val SEASON_RX = Regex("(?i)\\bs(\\d{1,2})\\b|\\bseason\\s?(\\d{1,2})\\b|\\b(\\d{1,2})\\s?\\.?\\s?(serie|série|rada|řada)\\b")
+
+/** Číslo série souboru (z S01E02, „S01“, „1. série“…), nebo null. */
+fun seasonOf(i: Item): Int? = i.episode?.first ?: SEASON_RX.find(i.f.name.replace('.', ' ').replace('_', ' '))
+    ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
+
 fun groupItems(items: List<Item>): List<TitleGroup> {
     val map = LinkedHashMap<String, MutableList<Item>>()
     items.forEach { i ->
-        val key = normTitle(i.title) + "|" + (i.year ?: "") + "|" + (i.episode?.let { "${it.first}x${it.second}" } ?: "")
+        // Seriály: jedna skupina za celý seriál (série a díly se vyberou až uvnitř).
+        val key = if (i.isSeries) normTitle(i.title) + "|serial"
+        else normTitle(i.title) + "|" + (i.year ?: "")
         map.getOrPut(key) { mutableListOf() }.add(i)
     }
-    return map.map { (k, list) -> TitleGroup(k, list.first().title, list.first().year, list.first().episode, list) }
+    return map.map { (k, list) ->
+        val series = list.any { it.isSeries }
+        TitleGroup(k, list.first().title, if (series) null else list.first().year, null, list)
+    }
 }
 
 @Composable
@@ -109,6 +123,10 @@ fun GroupCard(g: TitleGroup, onClick: () -> Unit) {
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (g.isSeries) {
+                        Tag("📺 " + (if (g.seasons > 0) "${g.seasons} ${seasonsWord(g.seasons)}" else "seriál"), cs.tertiary)
+                        if (g.episodes > 0) Tag("${g.episodes} dílů", cs.secondary)
+                    }
                     g.episode?.let { Tag("S%02d E%02d".format(it.first, it.second), cs.tertiary) }
                     g.qualities.forEach { Tag(it, qualityColor(it)) }
                     g.langs.forEach { Tag(it, langColor(it)) }
@@ -122,6 +140,8 @@ fun GroupCard(g: TitleGroup, onClick: () -> Unit) {
         }
     }
 }
+
+fun seasonsWord(n: Int) = if (n == 1) "série" else if (n in 2..4) "série" else "sérií"
 
 fun versionsWord(n: Int) = if (n == 1) "verze" else if (n in 2..4) "verze" else "verzí"
 
@@ -400,5 +420,120 @@ fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit
             }
             FilledIconButton(onClick = onPlay, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.PlayArrow, "Přehrát") }
         }
+    }
+}
+
+
+// ======================= seriál: série → díly → verze =======================
+data class SeriesRequest(val title: String, val items: List<Item>?, val query: String?)
+
+@Composable
+fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsRequest) -> Unit, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var items by remember { mutableStateOf(req.items) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(req) {
+        if (items == null && req.query != null) {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    val a = vm.api.search(req.query, "video", "", 100, 0).files
+                    val b = if (a.size >= 100) vm.api.search(req.query, "video", "", 100, 100).files else emptyList()
+                    (a + b).distinctBy { it.ident }
+                }.map { Item.of(it) }.filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
+                val q = normTitle(req.query)
+                items = found.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }.ifEmpty { found }
+            } catch (e: WebshareException) {
+                error = e.message
+                items = emptyList()
+            }
+        }
+    }
+    val list = items
+    val bySeason = list?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
+    var season by remember { mutableStateOf<Int?>(null) }
+    val current = season?.takeIf { bySeason?.containsKey(it) == true } ?: bySeason?.keys?.firstOrNull()
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = cs.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("📺 ${req.title}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            when {
+                list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Hledám díly na Webshare…")
+                }
+                error != null -> Text(error ?: "", color = cs.error)
+                list.isEmpty() || bySeason == null -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
+                else -> {
+                    // Výběr série
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        bySeason.forEach { (sn, eps) ->
+                            val n = eps.mapNotNull { it.episode?.second }.toSet().size
+                            androidx.compose.material3.FilterChip(
+                                selected = sn == current,
+                                onClick = { season = sn },
+                                label = { Text(if (sn == 0) "Ostatní" else "$sn. série" + if (n > 0) " · $n" else "") },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val inSeason = bySeason[current].orEmpty()
+                    val packs = inSeason.filter { it.episode == null }
+                    val episodes = inSeason.filter { it.episode != null }.groupBy { it.episode!!.second }.toSortedMap()
+                    val maxH = (LocalConfiguration.current.screenHeightDp * 0.7f).dp
+                    LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (packs.isNotEmpty()) {
+                            item(key = "pack") {
+                                EpisodeRow("📦", "Celá série v jednom", packs) {
+                                    onPickEpisode(VersionsRequest("${req.title} – ${current}. série", packs, null, true))
+                                }
+                            }
+                        }
+                        episodes.forEach { (ep, files) ->
+                            item(key = "e$ep") {
+                                EpisodeRow("S%02dE%02d".format(current ?: 0, ep), "Díl $ep", files) {
+                                    onPickEpisode(
+                                        VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)
+                                    )
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(24.dp)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(badge: String, title: String, files: List<Item>, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.background(cs.tertiary, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(badge, color = cs.onTertiary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NameParser.QUALITIES.filter { q -> files.any { it.quality == q } }.forEach { Tag(it, qualityColor(it)) }
+                NameParser.LANGS.filter { l -> files.any { it.lang == l } }.forEach { Tag(it, langColor(it)) }
+            }
+        }
+        Text("${files.size} ${versionsWord(files.size)}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+        Text("  ›", fontSize = 24.sp, color = cs.onSurfaceVariant)
     }
 }

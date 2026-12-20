@@ -134,6 +134,17 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var seekProgress: android.widget.ProgressBar
     private val hideSeek = Runnable { if (::seekPanel.isInitialized) seekPanel.visibility = View.GONE }
     private var lastSeek = 0L
+    private var seekStreak = 0
+    private val SEEK_STEPS = longArrayOf(10, 10, 30, 30, 60, 60, 120, 180, 300, 600).map { it * 1000 }
+
+    /** Šipky na ovladači: čím víc stisků za sebou, tím delší skok (jako v Kodi). */
+    private fun seekStep(forward: Boolean) {
+        val now = System.currentTimeMillis()
+        val sameDir = (seekTotal >= 0) == forward
+        seekStreak = if (now - lastSeek < 1800 && sameDir) seekStreak + 1 else 0
+        val step = SEEK_STEPS[minOf(seekStreak, SEEK_STEPS.size - 1)]
+        seekBy(if (forward) step else -step)
+    }
     private var zoomed = false
     private var enhancer: LoudnessEnhancer? = null
     private var boost = 0
@@ -484,7 +495,9 @@ class PlayerActivity : ComponentActivity() {
         p.seekTo(target)
         val secs = kotlin.math.abs(seekTotal) / 1000
         val txt = if (secs >= 60) hms(secs) else "$secs s"
-        val step = if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt"
+        val stepSec = kotlin.math.abs(delta) / 1000
+        val stepTxt = if (stepSec >= 60) "${stepSec / 60} min" else "$stepSec s"
+        val step = (if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt") + "  (krok $stepTxt)"
         if (playerView.isControllerFullyVisible) {
             flash(step) // ovládání s časovou osou už je vidět
         } else {
@@ -574,11 +587,11 @@ class PlayerActivity : ComponentActivity() {
             if (!playerView.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        seekBy(-10_000)
+                        seekStep(false)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        seekBy(10_000)
+                        seekStep(true)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,

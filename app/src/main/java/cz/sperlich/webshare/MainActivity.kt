@@ -285,6 +285,7 @@ fun App(vm: MainViewModel) {
     var detail by remember { mutableStateOf<Item?>(null) }
     var chartDetail by remember { mutableStateOf<TmdbItem?>(null) }
     var versions by remember { mutableStateOf<VersionsRequest?>(null) }
+    var seriesReq by remember { mutableStateOf<SeriesRequest?>(null) }
     val ctx = LocalContext.current
     fun handleVoice(text: String) {
         when (val cmd = Voice.parse(text)) {
@@ -346,7 +347,8 @@ fun App(vm: MainViewModel) {
     val content: @Composable () -> Unit = {
         when (vm.tab) {
             0 -> SearchScreen(vm, onVoice = phoneVoice, onVoiceTv = if (isTv) null else tvVoice, onOpen = { detail = it }) { g ->
-                versions = VersionsRequest(
+                if (g.isSeries) seriesReq = SeriesRequest(g.title, g.items, null)
+                else versions = VersionsRequest(
                     g.title + (g.year?.let { " ($it)" } ?: "") +
                         (g.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""),
                     g.items, null, g.items.any { it.isSeries },
@@ -408,7 +410,12 @@ fun App(vm: MainViewModel) {
             }
         }
     }
-    chartDetail?.let { ChartDetailSheet(vm, it, onFind = { r -> versions = r }) { chartDetail = null } }
+    chartDetail?.let {
+        ChartDetailSheet(vm, it, onFind = { r ->
+            if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query) else versions = r
+        }) { chartDetail = null }
+    }
+    seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it) { detail = null } }
     CastRemoteSheet(onVoice = { if (Cast.onTvApp) tvVoice() else phoneVoice() })
