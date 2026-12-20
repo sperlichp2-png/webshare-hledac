@@ -46,7 +46,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -77,6 +81,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_QUERY = "query"
         const val EXTRA_IDENT = "ident"
         const val EXTRA_AUDIO = "audio"
+        const val EXTRA_START = "start"
+        const val EXTRA_TV = "tv"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
         private val ROTATIONS = listOf(
@@ -100,6 +106,8 @@ class PlayerActivity : ComponentActivity() {
     private var query = ""
     private var isAudio = false
     private var inPip = false
+    private var isTv = false
+    private var retries = 0
     private var zoomed = false
     private var enhancer: LoudnessEnhancer? = null
     private var boost = 0
@@ -130,7 +138,9 @@ class PlayerActivity : ComponentActivity() {
         title = intent.getStringExtra(EXTRA_TITLE) ?: ""
         query = intent.getStringExtra(EXTRA_QUERY) ?: title
         isAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
-        if (!isAudio) applyOrientation(prefs.getInt("otoceni", 0))
+        isTv = intent.getBooleanExtra(EXTRA_TV, false) || isTvDevice(this)
+        if (!isAudio && !isTv) applyOrientation(prefs.getInt("otoceni", 0))
+        TvBridge.player = this
 
         // Opravdu celá obrazovka: i oblast výřezu kamery, bez lišt.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -159,10 +169,18 @@ class PlayerActivity : ComponentActivity() {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         setPadding(dp(8), dp(9), dp(8), dp(9))
-        background = GradientDrawable().apply {
-            cornerRadius = dp(20).toFloat()
-            setColor(Color.argb(110, 255, 255, 255))
+        background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.rgb(27, 95, 191))
+                setStroke(dp(2), Color.WHITE)
+            })
+            addState(intArrayOf(), GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.argb(110, 255, 255, 255))
+            })
         }
+        isFocusable = true
         setOnClickListener { onClick() }
     }
 
@@ -246,8 +264,10 @@ class PlayerActivity : ComponentActivity() {
         buttonBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         topBar.addView(buttonBox, LinearLayout.LayoutParams(-1, -2))
 
-        pills.add(pill("☀ Jas") { showSlider(brightSlider) })
-        pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
+        if (!isTv) {
+            pills.add(pill("☀ Jas") { showSlider(brightSlider) })
+            pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
+        }
         pills.add(pill("🎧 Zvuk") { audioDialog() })
         pills.add(pill("💬 Titulky") { subtitleDialog() })
         val zoomPill = pill(if (zoomed) "⤡ Celé" else "⤢ Vyplnit") {}
@@ -259,7 +279,7 @@ class PlayerActivity : ComponentActivity() {
             flash(if (zoomed) "Obraz vyplňuje celý displej (okraje se oříznou)" else "Celé video bez ořezu")
         }
         pills.add(zoomPill)
-        if (!isAudio) {
+        if (!isAudio && !isTv) {
             val rotatePill = pill(ROTATIONS[prefs.getInt("otoceni", 0)].first) {}
             rotatePill.setOnClickListener {
                 val next = (prefs.getInt("otoceni", 0) + 1) % ROTATIONS.size
@@ -319,6 +339,7 @@ class PlayerActivity : ComponentActivity() {
             topMargin = dp(90)
         })
 
+        if (isTv) playerView.requestFocus()
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { vis ->
             topBar.visibility = if (inPip) View.GONE else vis
             if (vis == View.VISIBLE) hideBars()
@@ -390,7 +411,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (!isTv && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             audio.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
@@ -420,7 +441,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (inPip || isAudio) return super.dispatchTouchEvent(ev)
+        if (inPip || isAudio || isTv) return super.dispatchTouchEvent(ev)
         val h = window.decorView.height.toFloat().coerceAtLeast(1f)
         val w = window.decorView.width.toFloat().coerceAtLeast(1f)
         when (ev.actionMasked) {
@@ -471,8 +492,22 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------- přehrávač ----------------
     private fun createPlayer(savedInstanceState: Bundle?) {
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        // FFmpeg dekodér: zvuk AC3, E-AC3, DTS, TrueHD hraje i tam, kde to telefon/TV sám neumí.
+        val renderers = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        // Větší vyrovnávací paměť a delší časové limity – spolehlivější načítání z Webshare.
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent("WebshareHledac/${BuildConfig.VERSION_NAME}")
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 150_000, 3_000, 6_000)
+            .build()
         val p = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setLoadControl(load)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
@@ -483,12 +518,27 @@ class PlayerActivity : ComponentActivity() {
             .build()
         p.setMediaItem(buildMediaItem())
 
-        val saved = savedInstanceState?.getLong("pos") ?: if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
+        val startExtra = intent.getLongExtra(EXTRA_START, -1L)
+        val saved = savedInstanceState?.getLong("pos")
+            ?: if (startExtra >= 0) startExtra else if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
         if (saved > 0) p.seekTo(saved)
 
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (isFinishing) return
+                // Výpadek sítě: až 3× zkusit znovu od stejného místa.
+                if (error.errorCode in 2000..2999 && retries < 3) {
+                    retries++
+                    flash("Výpadek spojení, zkouším znovu… ($retries/3)")
+                    val pl = player ?: return
+                    val pos = pl.currentPosition
+                    ui.postDelayed({
+                        pl.seekTo(pos)
+                        pl.prepare()
+                        pl.play()
+                    }, 1500L * retries)
+                    return
+                }
                 AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Přehrávání selhalo")
                     .setMessage(
@@ -501,6 +551,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) retries = 0
                 if (state == Player.STATE_ENDED && ident.isNotEmpty()) positions.edit().remove(ident).apply()
             }
 
@@ -537,6 +588,31 @@ class PlayerActivity : ComponentActivity() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
         .setSubtitleConfigurations(extraSubs.toList())
         .build()
+
+    // ---------------- ovládání z telefonu (přijímač v TV) ----------------
+    fun status(): org.json.JSONObject {
+        val p = player ?: return org.json.JSONObject().put("ok", true).put("active", false)
+        return org.json.JSONObject()
+            .put("ok", true)
+            .put("active", true)
+            .put("title", title)
+            .put("playing", p.isPlaying)
+            .put("buffering", p.playbackState == Player.STATE_BUFFERING)
+            .put("pos", p.currentPosition)
+            .put("dur", if (p.duration > 0) p.duration else 0L)
+    }
+
+    fun remote(cmd: String, j: org.json.JSONObject) {
+        val p = player ?: return
+        when (cmd) {
+            "toggle" -> {
+                if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+                p.playWhenReady = !p.playWhenReady
+            }
+            "seek" -> p.seekTo(j.optLong("value").coerceAtLeast(0L))
+            "stop" -> finish()
+        }
+    }
 
     // ---------------- zvuk ----------------
     private fun trackName(f: Format, i: Int, audioTrack: Boolean): String {
@@ -861,6 +937,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (TvBridge.player === this) TvBridge.player = null
         ui.removeCallbacksAndMessages(null)
         try {
             enhancer?.release()

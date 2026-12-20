@@ -279,7 +279,7 @@ fun TmdbKeySetup(vm: MainViewModel) {
 }
 
 @Composable
-fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onClose: () -> Unit) {
+fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onFind: (VersionsRequest) -> Unit, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val series = item.type == "tv"
     ModalBottomSheet(
@@ -333,10 +333,11 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onClose: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(4.dp))
+            val shown = item.title + if (item.year.isNotEmpty() && !series) " (${item.year})" else ""
             Button(
                 onClick = {
                     onClose()
-                    vm.searchFor(item.title, series)
+                    onFind(VersionsRequest(shown, null, item.title, series))
                 },
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = MaterialTheme.shapes.medium,
@@ -345,11 +346,18 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onClose: () -> Unit) {
                 FilledTonalButton(
                     onClick = {
                         onClose()
-                        vm.searchFor(item.original, series)
+                        onFind(VersionsRequest(item.original, null, item.original, series))
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Hledat jako „${item.original}“", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
+            TextButton(
+                onClick = {
+                    onClose()
+                    vm.searchFor(item.title, series)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Zobrazit všechny výsledky v Hledání") }
             Text(
                 "Údaje a plakáty: The Movie Database (TMDB)",
                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,

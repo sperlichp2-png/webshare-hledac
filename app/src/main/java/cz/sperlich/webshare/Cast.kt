@@ -24,6 +24,18 @@ import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.NotificationOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /** Nastavení Google Cast: výchozí přehrávač Google (umí ho každá TV s Chromecastem). */
 class CastOptionsProvider : OptionsProvider {
@@ -52,9 +64,14 @@ data class CastMedia(
     val mime: String,
     val startMs: Long,
     val isAudio: Boolean,
+    val ident: String = "",
 )
 
-/** Přehrávání na televizi (Chromecast / Android TV) a ovládání z telefonu. */
+/**
+ * Přehrávání na televizi a ovládání z telefonu. Dvě cesty:
+ *  - Webshare hledač nainstalovaný v televizi (doporučeno: vlastní přehrávač s FFmpeg – zvuk AC3/DTS, MKV),
+ *  - Google Cast / Chromecast (výchozí přehrávač Google – omezené kodeky).
+ */
 object Cast {
     var available by mutableStateOf(false)
         private set
@@ -79,6 +96,110 @@ object Cast {
         private set
     var message by mutableStateOf<String?>(null)
     var showRemote by mutableStateOf(false)
+
+    private var tv: TvTarget? = null
+    val onTvApp: Boolean get() = tv != null
+    private val scope = MainScope()
+    private var pollJob: Job? = null
+    private val tvHttp = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    private suspend fun tvCall(path: String, body: JSONObject?): JSONObject? = withContext(Dispatchers.IO) {
+        val t = tv ?: return@withContext null
+        try {
+            val req = Request.Builder().url("http://${t.host}:${t.port}$path").apply {
+                if (body != null) post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            }.build()
+            tvHttp.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun tvCmd(cmd: String, value: Any? = null) {
+        scope.launch { tvCall("/cmd", JSONObject().put("cmd", cmd).put("value", value ?: 0)) }
+    }
+
+    /** Pustí video ve Webshare hledači na televizi. */
+    fun playOnTvApp(t: TvTarget, m: CastMedia) {
+        // Případné vysílání přes Chromecast ukončit.
+        if (client != null) {
+            try {
+                castContext?.sessionManager?.endCurrentSession(true)
+            } catch (e: Exception) {
+                // ignorovat
+            }
+        }
+        tv = t
+        deviceName = t.name
+        title = m.title
+        message = null
+        connecting = true
+        showRemote = true
+        scope.launch {
+            val r = tvCall(
+                "/play",
+                JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
+                    .put("img", m.img).put("ident", m.ident),
+            )
+            connecting = false
+            if (r?.optBoolean("ok") == true) {
+                connected = true
+                buffering = true
+                startPolling()
+            } else {
+                tv = null
+                connected = false
+                message = "Televize neodpovídá. Je zapnutá a je na ní nainstalovaný Webshare hledač?"
+            }
+        }
+    }
+
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            var fails = 0
+            while (tv != null) {
+                val s = tvCall("/status", null)
+                if (s == null) {
+                    fails++
+                    if (fails >= 6) {
+                        detachTv("Spojení s televizí se přerušilo.")
+                        break
+                    }
+                } else {
+                    fails = 0
+                    if (s.optBoolean("active")) {
+                        hasMedia = true
+                        s.optString("title").takeIf { it.isNotEmpty() }?.let { title = it }
+                        playing = s.optBoolean("playing")
+                        buffering = s.optBoolean("buffering")
+                        position = s.optLong("pos")
+                        s.optLong("dur").takeIf { it > 0 }?.let { duration = it }
+                    } else {
+                        hasMedia = false
+                        playing = false
+                    }
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    private fun detachTv(msg: String?) {
+        pollJob?.cancel()
+        tv = null
+        connected = false
+        connecting = false
+        playing = false
+        hasMedia = false
+        position = 0L
+        duration = 0L
+        showRemote = false
+        message = msg
+    }
 
     private var castContext: CastContext? = null
     private var router: MediaRouter? = null
@@ -155,6 +276,12 @@ object Cast {
 
     /** Pokud už se na TV vysílá, pošle tam nové video rovnou. */
     fun playOnConnected(media: CastMedia): Boolean {
+        tv?.let { t ->
+            if (connected) {
+                playOnTvApp(t, media)
+                return true
+            }
+        }
         if (!connected) return false
         play(null, media)
         return true
@@ -197,6 +324,11 @@ object Cast {
 
     // ---------- ovládání ----------
     fun togglePlay() {
+        if (tv != null) {
+            playing = !playing
+            tvCmd("toggle")
+            return
+        }
         try {
             client?.togglePlayback()
         } catch (e: Exception) {
@@ -205,6 +337,11 @@ object Cast {
     }
 
     fun seekTo(ms: Long) {
+        if (tv != null) {
+            position = ms.coerceAtLeast(0L)
+            tvCmd("seek", position)
+            return
+        }
         try {
             client?.seek(MediaSeekOptions.Builder().setPosition(ms.coerceAtLeast(0L)).build())
             position = ms
@@ -216,6 +353,10 @@ object Cast {
     fun seekBy(deltaMs: Long) = seekTo(position + deltaMs)
 
     fun changeVolume(delta: Double) {
+        if (tv != null) {
+            tvCmd("vol", delta)
+            return
+        }
         val s = castContext?.sessionManager?.currentCastSession ?: return
         try {
             s.volume = (s.volume + delta).coerceIn(0.0, 1.0)
@@ -225,6 +366,11 @@ object Cast {
     }
 
     fun stop() {
+        if (tv != null) {
+            tvCmd("stop")
+            detachTv(null)
+            return
+        }
         try {
             castContext?.sessionManager?.endCurrentSession(true)
         } catch (e: Exception) {
@@ -268,6 +414,7 @@ object Cast {
         client?.unregisterCallback(clientCallback)
         client?.removeProgressListener(progress)
         client = null
+        if (tv != null) return // právě se přepnulo na Webshare hledač v televizi
         connected = false
         connecting = false
         playing = false
@@ -282,8 +429,14 @@ object Cast {
             connecting = true
         }
 
-        override fun onSessionStarted(session: CastSession, sessionId: String) = attach(session)
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = attach(session)
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            if (tv != null) detachTv(null)
+            attach(session)
+        }
+
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            if (tv == null) attach(session)
+        }
 
         override fun onSessionStartFailed(session: CastSession, error: Int) {
             detach()

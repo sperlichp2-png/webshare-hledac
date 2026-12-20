@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -110,6 +111,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.showAdult = on
         if (!on && cat == Cat.EROTIKA) selectCat(Cat.VIDEO)
     }
+
+    /** Technické údaje souborů (jazyk zvuku, rozlišení) – pro nabídku verzí jako v Kodi. */
+    val infoCache = mutableStateMapOf<String, FileInfo>()
+    var grouped by mutableStateOf(true)
 
     val history = mutableStateListOf<String>().apply { addAll(store.history()) }
     val favorites = mutableStateListOf<WsFile>().apply { addAll(store.favorites()) }

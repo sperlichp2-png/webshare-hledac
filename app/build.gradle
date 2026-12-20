@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId 'cz.sperlich.webshare'
-        minSdk 26
+        minSdk 24
         targetSdk 34
-        versionCode 7
-        versionName '1.6'
+        versionCode 8
+        versionName '1.7'
     }
 
     // Stálý podpisový klíč – každá nová verze z GitHubu jde nainstalovat přes starou (bez odinstalace).
@@ -37,6 +37,7 @@ android {
     }
 
     compileOptions {
+        coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
@@ -66,9 +67,12 @@ dependencies {
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-core'
 
-    implementation 'androidx.media3:media3-exoplayer:1.4.1'
-    implementation 'androidx.media3:media3-ui:1.4.1'
-    implementation 'androidx.media3:media3-session:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer:1.3.1'
+    implementation 'androidx.media3:media3-ui:1.3.1'
+    implementation 'androidx.media3:media3-session:1.3.1'
+    // FFmpeg dekodér zvuku (AC3, E-AC3, DTS, TrueHD…) – projekt Jellyfin, verze ke knihovně Media3 1.3.1
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
     implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
 

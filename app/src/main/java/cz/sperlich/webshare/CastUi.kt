@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,9 +49,14 @@ import androidx.compose.ui.unit.sp
 /** Výběr televize, na kterou se má video pustit. */
 @Composable
 fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     DisposableEffect(Unit) {
         Cast.startDiscovery()
-        onDispose { Cast.stopDiscovery() }
+        TvDiscovery.start(ctx)
+        onDispose {
+            Cast.stopDiscovery()
+            TvDiscovery.stop()
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -65,7 +71,19 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(12.dp))
-                if (Cast.devices.isEmpty()) {
+                TvDiscovery.targets.forEach { t ->
+                    ListItem(
+                        headlineContent = { Text(t.name, fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text("Webshare hledač v TV · plný zvuk ✔ (doporučeno)") },
+                        leadingContent = { Text("📺", fontSize = 26.sp) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        modifier = Modifier.padding(vertical = 3.dp).clip(MaterialTheme.shapes.medium).clickable {
+                            Cast.playOnTvApp(t, media)
+                            onDismiss()
+                        },
+                    )
+                }
+                if (Cast.devices.isEmpty() && TvDiscovery.targets.isEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
@@ -73,16 +91,19 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Televize musí být zapnutá a ve stejné Wi-Fi jako telefon. " +
-                            "Funguje s TV s Chromecastem (Android TV, Google TV) i se samotným Chromecastem.",
+                        "Televize musí být zapnutá a ve stejné Wi-Fi jako telefon.\n\n" +
+                            "Nejlépe funguje Webshare hledač nainstalovaný i v televizi (Android TV): " +
+                            "přehraje zvuk AC3/DTS i MKV. Stačí ho tam jednou otevřít.\n" +
+                            "Jinak appka najde i TV s Chromecastem, ale tam bývá bez zvuku.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
+                }
+                if (Cast.devices.isNotEmpty()) {
                     Cast.devices.forEach { route ->
                         ListItem(
                             headlineContent = { Text(route.name, fontWeight = FontWeight.SemiBold) },
-                            supportingContent = { Text(route.description?.takeIf { it.isNotBlank() } ?: "Chromecast") },
+                            supportingContent = { Text("Chromecast · ⚠ zvuk AC3/DTS nehraje") },
                             leadingContent = { Text("📺", fontSize = 26.sp) },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                             modifier = Modifier.padding(vertical = 3.dp).clip(MaterialTheme.shapes.medium).clickable {

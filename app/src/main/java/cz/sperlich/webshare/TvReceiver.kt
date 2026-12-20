@@ -1,0 +1,423 @@
+package cz.sperlich.webshare
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.app.UiModeManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+
+/** Televize, na které běží Webshare hledač jako přijímač. */
+data class TvTarget(val name: String, val host: String, val port: Int)
+
+/** Spojení mezi malým serverem a právě otevřeným přehrávačem (stejný proces). */
+object TvBridge {
+    @Volatile
+    var player: PlayerActivity? = null
+}
+
+fun isTvDevice(ctx: Context): Boolean =
+    (ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+
+fun tvName(ctx: Context): String {
+    val n = try {
+        Settings.Global.getString(ctx.contentResolver, "device_name")
+    } catch (e: Exception) {
+        null
+    }
+    return n?.takeIf { it.isNotBlank() } ?: Build.MODEL
+}
+
+fun localIps(): List<String> = try {
+    NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+        .filter { it is Inet4Address && !it.isLoopbackAddress }.mapNotNull { it.hostAddress }
+} catch (e: Exception) {
+    emptyList()
+}
+
+/**
+ * Přijímač na televizi: malý HTTP server v místní síti. Telefon pošle odkaz na video (/play),
+ * ovládá přehrávání (/cmd) a čte stav (/status). Televize se ohlašuje přes mDNS (_wshledac._tcp).
+ */
+class TvReceiverService : Service() {
+    companion object {
+        const val PORT = 8765
+        const val SERVICE_TYPE = "_wshledac._tcp."
+
+        @Volatile
+        var running = false
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, TvReceiverService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (e: Exception) {
+                // ignorovat
+            }
+        }
+    }
+
+    private var server: ServerSocket? = null
+    private var nsd: NsdManager? = null
+    private var reg: NsdManager.RegistrationListener? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startInForeground()
+        if (!running) {
+            running = true
+            startServer()
+            register()
+        }
+        return START_STICKY
+    }
+
+    private fun startInForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("tv", "Přijímač z telefonu", NotificationManager.IMPORTANCE_MIN))
+        val n = Notification.Builder(this, "tv")
+            .setContentTitle("Webshare hledač")
+            .setContentText("Čeká na video z telefonu")
+            .setSmallIcon(R.drawable.ic_sc_search)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(1, n)
+    }
+
+    private fun startServer() {
+        Thread {
+            try {
+                val ss = ServerSocket(PORT)
+                ss.reuseAddress = true
+                server = ss
+                while (running) {
+                    val s = ss.accept()
+                    Thread { handle(s) }.start()
+                }
+            } catch (e: Exception) {
+                running = false
+            }
+        }.start()
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val buf = ByteArrayOutputStream()
+        while (true) {
+            val c = input.read()
+            if (c < 0) return if (buf.size() == 0) null else buf.toString("ISO-8859-1")
+            if (c == '\n'.code) return buf.toString("ISO-8859-1").trimEnd('\r')
+            buf.write(c)
+            if (buf.size() > 8192) return null
+        }
+    }
+
+    private fun handle(socket: Socket) {
+        try {
+            socket.use { s ->
+                s.soTimeout = 8000
+                val input = BufferedInputStream(s.getInputStream())
+                val reqLine = readLine(input) ?: return
+                var len = 0
+                while (true) {
+                    val l = readLine(input) ?: break
+                    if (l.isEmpty()) break
+                    if (l.lowercase().startsWith("content-length:")) len = l.substringAfter(':').trim().toIntOrNull() ?: 0
+                }
+                val body = if (len in 1..1_000_000) {
+                    val b = ByteArray(len)
+                    var r = 0
+                    while (r < len) {
+                        val n = input.read(b, r, len - r)
+                        if (n < 0) break
+                        r += n
+                    }
+                    String(b, 0, r, Charsets.UTF_8)
+                } else ""
+                val path = reqLine.split(" ").getOrNull(1)?.substringBefore('?') ?: "/"
+                val resp = try {
+                    route(path, if (body.isNotBlank()) JSONObject(body) else JSONObject())
+                } catch (e: Exception) {
+                    JSONObject().put("ok", false).put("error", e.message ?: "chyba")
+                }
+                val bytes = resp.toString().toByteArray(Charsets.UTF_8)
+                val out = s.getOutputStream()
+                out.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray()
+                )
+                out.write(bytes)
+                out.flush()
+            }
+        } catch (e: Exception) {
+            // spojení spadlo
+        }
+    }
+
+    private fun <T> onMain(block: () -> T): T {
+        val task = FutureTask(java.util.concurrent.Callable { block() })
+        main.post(task)
+        return task.get(3, TimeUnit.SECONDS)
+    }
+
+    private fun route(path: String, j: JSONObject): JSONObject = when (path) {
+        "/info" -> JSONObject().put("ok", true).put("name", tvName(this))
+        "/play" -> {
+            val url = j.getString("url")
+            onMain {
+                startActivity(
+                    Intent(this, PlayerActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(PlayerActivity.EXTRA_URL, url)
+                        .putExtra(PlayerActivity.EXTRA_TITLE, j.optString("title"))
+                        .putExtra(PlayerActivity.EXTRA_QUERY, j.optString("title"))
+                        .putExtra(PlayerActivity.EXTRA_IDENT, j.optString("ident"))
+                        .putExtra(PlayerActivity.EXTRA_START, j.optLong("start", 0L))
+                        .putExtra(PlayerActivity.EXTRA_TV, true)
+                )
+            }
+            JSONObject().put("ok", true)
+        }
+        "/cmd" -> {
+            val cmd = j.optString("cmd")
+            if (cmd == "vol") {
+                val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val step = if (j.optDouble("value", 0.0) > 0) 1 else -1
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, (cur + step).coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
+            } else {
+                onMain { TvBridge.player?.remote(cmd, j) }
+            }
+            JSONObject().put("ok", true)
+        }
+        "/status" -> onMain {
+            TvBridge.player?.status() ?: JSONObject().put("ok", true).put("active", false)
+        }
+        else -> JSONObject().put("ok", false).put("error", "neznámý příkaz")
+    }
+
+    private fun register() {
+        try {
+            val info = NsdServiceInfo().apply {
+                serviceName = tvName(this@TvReceiverService)
+                serviceType = SERVICE_TYPE
+                port = PORT
+            }
+            val l = object : NsdManager.RegistrationListener {
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {}
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+            }
+            val m = getSystemService(Context.NSD_SERVICE) as NsdManager
+            m.registerService(info, NsdManager.PROTOCOL_DNS_SD, l)
+            nsd = m
+            reg = l
+        } catch (e: Exception) {
+            // ohlášení v síti se nepovedlo – telefon televizi nenajde automaticky
+        }
+    }
+
+    override fun onDestroy() {
+        running = false
+        try {
+            server?.close()
+        } catch (e: Exception) {
+            // ignorovat
+        }
+        try {
+            reg?.let { nsd?.unregisterService(it) }
+        } catch (e: Exception) {
+            // ignorovat
+        }
+        super.onDestroy()
+    }
+}
+
+/** Po zapnutí televize rovnou spustí přijímač, aby šlo pouštět z telefonu bez otevírání appky. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED && isTvDevice(context)) TvReceiverService.start(context)
+    }
+}
+
+/** Obrazovka appky na televizi. */
+class TvActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        TvReceiverService.start(this)
+        val name = tvName(this)
+        val ips = localIps()
+        setContent {
+            AppTheme(mode = 2, dynamic = false) { TvScreen(name, ips) }
+        }
+    }
+}
+
+@Composable
+private fun TvScreen(name: String, ips: List<String>) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(cs.primaryContainer, cs.background))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(max = 760.dp).padding(48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Image(
+                painterResource(R.drawable.ic_launcher_foreground), null,
+                Modifier.size(140.dp).clip(CircleShape).background(cs.primary),
+            )
+            Text("Webshare hledač", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
+            Text("✅ Televize je připravená", fontSize = 26.sp, color = cs.primary, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "V telefonu otevři film a zvol 📺 Pustit na televizi → „$name“.\n" +
+                    "Televize přehraje i zvuk AC3 a DTS. Ovládat to můžeš z telefonu nebo dálkovým ovladačem.",
+                fontSize = 20.sp, textAlign = TextAlign.Center, color = cs.onBackground,
+            )
+            Text(
+                "Přijímač se spouští sám po zapnutí televize, appku tu nemusíš nechávat otevřenou." +
+                    if (ips.isNotEmpty()) "\nAdresa v síti: ${ips.joinToString(", ")}" else "",
+                fontSize = 16.sp, textAlign = TextAlign.Center, color = cs.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Hledání televizí s Webshare hledačem v místní síti (na telefonu). */
+object TvDiscovery {
+    val targets = mutableStateListOf<TvTarget>()
+    private var nsd: NsdManager? = null
+    private var listener: NsdManager.DiscoveryListener? = null
+    private val queue = ArrayDeque<NsdServiceInfo>()
+    private var resolving = false
+    private val main = Handler(Looper.getMainLooper())
+
+    fun start(ctx: Context) {
+        if (listener != null) return
+        val m = ctx.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+        nsd = m
+        val l = object : NsdManager.DiscoveryListener {
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                main.post { listener = null }
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                main.post {
+                    queue.addLast(serviceInfo)
+                    next()
+                }
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                main.post { targets.removeAll { it.name == serviceInfo.serviceName } }
+            }
+        }
+        listener = l
+        try {
+            m.discoverServices(TvReceiverService.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, l)
+        } catch (e: Exception) {
+            listener = null
+        }
+    }
+
+    fun stop() {
+        val l = listener ?: return
+        try {
+            nsd?.stopServiceDiscovery(l)
+        } catch (e: Exception) {
+            // ignorovat
+        }
+        listener = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun next() {
+        if (resolving) return
+        val info = queue.removeFirstOrNull() ?: return
+        val m = nsd ?: return
+        resolving = true
+        try {
+            m.resolveService(info, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    main.post {
+                        resolving = false
+                        next()
+                    }
+                }
+
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                    main.post {
+                        val host = serviceInfo.host?.hostAddress
+                        if (host != null) {
+                            targets.removeAll { it.name == serviceInfo.serviceName }
+                            targets.add(TvTarget(serviceInfo.serviceName, host, serviceInfo.port))
+                        }
+                        resolving = false
+                        next()
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            resolving = false
+        }
+    }
+}

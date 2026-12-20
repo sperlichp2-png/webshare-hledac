@@ -1,0 +1,378 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package cz.sperlich.webshare
+
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+// ======================= seskupení výsledků podle titulu =======================
+data class TitleGroup(
+    val key: String,
+    val title: String,
+    val year: Int?,
+    val episode: Pair<Int, Int>?,
+    val items: List<Item>,
+) {
+    val qualities get() = NameParser.QUALITIES.filter { q -> items.any { it.quality == q } }
+    val langs get() = NameParser.LANGS.filter { l -> items.any { it.lang == l } }
+    val best get() = items.maxByOrNull { (4 - QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 4 else r }) * 1_000_000L + it.f.size / 1_000_000 } ?: items.first()
+}
+
+val QUALITY_RANK = listOf("4K", "1080p", "720p", "SD", "")
+
+fun normTitle(s: String) =
+    NameParser.stripDiacritics(s).lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+fun groupItems(items: List<Item>): List<TitleGroup> {
+    val map = LinkedHashMap<String, MutableList<Item>>()
+    items.forEach { i ->
+        val key = normTitle(i.title) + "|" + (i.year ?: "") + "|" + (i.episode?.let { "${it.first}x${it.second}" } ?: "")
+        map.getOrPut(key) { mutableListOf() }.add(i)
+    }
+    return map.map { (k, list) -> TitleGroup(k, list.first().title, list.first().year, list.first().episode, list) }
+}
+
+@Composable
+fun GroupCard(g: TitleGroup, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumb(g.best, Modifier.width(132.dp).height(74.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    g.title + (g.year?.let { " ($it)" } ?: ""),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    g.episode?.let { Tag("S%02d E%02d".format(it.first, it.second), cs.tertiary) }
+                    g.qualities.forEach { Tag(it, qualityColor(it)) }
+                    g.langs.forEach { Tag(it, langColor(it)) }
+                }
+                Text(
+                    "${g.items.size} ${versionsWord(g.items.size)}  ·  ${humanSize(g.items.minOf { it.f.size })} – ${humanSize(g.items.maxOf { it.f.size })}",
+                    style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                )
+            }
+            Text("›", fontSize = 28.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+        }
+    }
+}
+
+fun versionsWord(n: Int) = if (n == 1) "verze" else if (n in 2..4) "verze" else "verzí"
+
+// ======================= nabídka verzí (jako v Kodi) =======================
+private val LANG_GROUPS = listOf("CZ dabing", "CZ titulky", "SK", "EN", "Ostatní")
+private val GROUP_COLORS = mapOf(
+    "CZ dabing" to Color(0xFFD32F2F), "CZ titulky" to Color(0xFFAD1457), "SK" to Color(0xFF00897B),
+    "EN" to Color(0xFF1E88E5), "Ostatní" to Color(0xFF757575),
+)
+
+/** Zvukový kodek, který Chromecast / TV přes Google Cast umí přehrát. */
+fun tvAudioOk(format: String): Boolean {
+    val f = format.uppercase()
+    return listOf("AAC", "MPEG", "MP3", "OPUS", "VORBIS", "FLAC").any { f.contains(it) } && !f.contains("AC-3") && !f.contains("AC3")
+}
+
+data class Version(val item: Item, val info: FileInfo?) {
+    val audioLangs: List<String> = info?.audio?.map { langName(it.lang) }?.filter { it != "?" }?.distinct().orEmpty()
+    val group: String = when {
+        "CZ" in audioLangs -> "CZ dabing"
+        item.lang == "CZ" -> "CZ dabing"
+        item.lang == "CZ tit" -> "CZ titulky"
+        item.lang == "SK" || "SK" in audioLangs -> "SK"
+        "EN" in audioLangs || item.lang == "EN" -> "EN"
+        else -> "Ostatní"
+    }
+    val quality: String = info?.let { fi ->
+        val w = fi.width
+        val h = fi.height
+        when {
+            w == 0 && h == 0 -> null
+            h >= 1600 || w >= 3200 -> "4K"
+            h >= 900 || w >= 1800 -> "1080p"
+            h >= 650 || w >= 1200 -> "720p"
+            else -> "SD"
+        }
+    } ?: item.quality
+    /** true = zvuk půjde i na TV, false = na TV nejspíš bez zvuku, null = nevíme */
+    val tvAudio: Boolean? = info?.audio?.takeIf { it.isNotEmpty() }?.any { tvAudioOk(it.format) }
+    val audioText: String = info?.audio?.joinToString(", ") { a ->
+        listOf(langName(a.lang), channelsText(a.channels), a.format).filter { it.isNotEmpty() && it != "?" }.joinToString(" ")
+    }.orEmpty()
+}
+
+data class VersionsRequest(val title: String, val items: List<Item>?, val query: String?, val series: Boolean)
+
+@Composable
+fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf(req.items) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var done by remember { mutableIntStateOf(0) }
+    var busyIdent by remember { mutableStateOf<String?>(null) }
+    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
+
+    // 1) Když přicházíme ze žebříčku, nejdřív vyhledat soubory na Webshare.
+    LaunchedEffect(req) {
+        if (items == null && req.query != null) {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    val a = vm.api.search(req.query, "video", "", 100, 0).files
+                    val b = if (a.size >= 100) vm.api.search(req.query, "video", "", 100, 100).files else emptyList()
+                    (a + b).distinctBy { it.ident }
+                }.map { Item.of(it) }.filter { it.isVideo }
+                val q = normTitle(req.query)
+                val matching = found.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }
+                items = (matching.ifEmpty { found }).let { list ->
+                    if (req.series) list.filter { it.isSeries }.ifEmpty { list } else list.filter { !it.isSeries }.ifEmpty { list }
+                }
+            } catch (e: WebshareException) {
+                error = e.message
+                items = emptyList()
+            }
+        }
+    }
+    // 2) Zjistit jazyk zvuku, rozlišení a kodeky (jako Kodi) – paralelně, max. 60 souborů.
+    val list = items
+    LaunchedEffect(list) {
+        if (list.isNullOrEmpty()) return@LaunchedEffect
+        val todo = list.take(60).filter { vm.infoCache[it.f.ident] == null }
+        done = list.size - todo.size
+        val sem = Semaphore(8)
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                todo.map { it ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                val fi = vm.api.fileInfo(it.f.ident)
+                                withContext(Dispatchers.Main) { vm.infoCache[it.f.ident] = fi }
+                            } catch (e: Exception) {
+                                // bez informací – použije se název souboru
+                            }
+                            withContext(Dispatchers.Main) { done++ }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    fun act(item: Item, tv: Boolean) {
+        if (busyIdent != null) return
+        scope.launch {
+            busyIdent = item.f.ident
+            try {
+                val link = withContext(Dispatchers.IO) { vm.api.fileLink(item.f.ident, "video_stream") }
+                val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+                if (tv) {
+                    val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
+                    val media = CastMedia(link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident)
+                    if (!Cast.playOnConnected(media)) castMedia = media
+                } else {
+                    ctx.startActivity(
+                        Intent(ctx, PlayerActivity::class.java)
+                            .putExtra(PlayerActivity.EXTRA_URL, link)
+                            .putExtra(PlayerActivity.EXTRA_TITLE, item.title + ep)
+                            .putExtra(PlayerActivity.EXTRA_QUERY, item.title + ep)
+                            .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
+                            .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
+                    )
+                }
+            } catch (e: WebshareException) {
+                Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
+            } finally {
+                busyIdent = null
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = cs.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text(req.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Vyber verzi · seřazeno podle jazyka a kvality" + if (Cast.connected && !Cast.onTvApp) " · nahoře verze se zvukem pro Chromecast" else "",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            val total = list?.size ?: 0
+            when {
+                list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Hledám na Webshare…")
+                }
+                error != null -> Text(error ?: "", color = cs.error, modifier = Modifier.padding(vertical = 16.dp))
+                list.isEmpty() -> EmptyState("🤷", "Na Webshare nic", "Zkus hledat podle původního názvu.")
+                else -> {
+                    val loading = done < minOf(total, 60)
+                    if (loading) {
+                        Text(
+                            "Zjišťuji jazyk a kvalitu… $done / ${minOf(total, 60)}",
+                            style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                        )
+                        LinearProgressIndicator(
+                            progress = { done.toFloat() / minOf(total, 60).coerceAtLeast(1) },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        )
+                    }
+                    val versions = list.map { Version(it, vm.infoCache[it.f.ident]) }
+                    val sorted = versions.sortedWith(
+                        compareBy<Version>(
+                            { LANG_GROUPS.indexOf(it.group) },
+                            { it.item.episode?.first ?: 0 },
+                            { it.item.episode?.second ?: 0 },
+                            { if (Cast.connected && !Cast.onTvApp && it.tvAudio == false) 1 else 0 },
+                            { QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 9 else r } },
+                            { -it.item.f.size },
+                        )
+                    )
+                    val maxH = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
+                    LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        var lastGroup = ""
+                        sorted.forEach { v ->
+                            if (v.group != lastGroup) {
+                                lastGroup = v.group
+                                val count = sorted.count { it.group == v.group }
+                                item(key = "h_" + v.group) {
+                                    Row(Modifier.padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Tag(v.group, GROUP_COLORS[v.group] ?: cs.secondary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            item(key = v.item.f.ident) {
+                                VersionRow(
+                                    v,
+                                    busy = busyIdent == v.item.f.ident,
+                                    onOpen = { onOpenDetail(v.item) },
+                                    onPlay = { act(v.item, false) },
+                                    onCast = { act(v.item, true) },
+                                )
+                            }
+                        }
+                        item(key = "konec") { Spacer(Modifier.height(24.dp)) }
+                    }
+                }
+            }
+        }
+    }
+    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
+}
+
+@Composable
+fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpen).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(58.dp).background(qualityColor(v.quality), RoundedCornerShape(10.dp)).padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(v.quality.ifEmpty { "?" }, color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            val ep = v.item.episode?.let { "S%02dE%02d · ".format(it.first, it.second) } ?: ""
+            val res = v.info?.takeIf { it.width > 0 }?.let { " · ${it.width}×${it.height}" } ?: ""
+            val len = v.info?.takeIf { it.length > 0 }?.let { " · ${hms(it.length.toLong())}" } ?: ""
+            Text(
+                ep + humanSize(v.item.f.size) + " · " + v.item.f.type.uppercase() + res + len,
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (v.audioText.isNotEmpty()) "Zvuk: ${v.audioText}" else v.item.f.name,
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (v.tvAudio == false && !Cast.onTvApp) {
+                Text("⚠ přes Chromecast bez zvuku (v TV appce hraje)", style = MaterialTheme.typography.labelSmall, color = cs.error)
+            }
+        }
+        if (busy) {
+            CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
+        } else {
+            if (onCast != null) {
+                FilledTonalIconButton(onClick = onCast, modifier = Modifier.size(42.dp)) { Text("📺", fontSize = 17.sp) }
+                Spacer(Modifier.width(4.dp))
+            }
+            FilledIconButton(onClick = onPlay, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.PlayArrow, "Přehrát") }
+        }
+    }
+}

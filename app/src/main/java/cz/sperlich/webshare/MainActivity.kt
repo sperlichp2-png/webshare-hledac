@@ -204,12 +204,19 @@ fun App(vm: MainViewModel) {
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var detail by remember { mutableStateOf<Item?>(null) }
     var chartDetail by remember { mutableStateOf<TmdbItem?>(null) }
+    var versions by remember { mutableStateOf<VersionsRequest?>(null) }
     LaunchedEffect(Unit) { vm.refreshUser() }
     BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
     val content: @Composable () -> Unit = {
         when (vm.tab) {
-            0 -> SearchScreen(vm) { detail = it }
+            0 -> SearchScreen(vm, onOpen = { detail = it }) { g ->
+                versions = VersionsRequest(
+                    g.title + (g.year?.let { " ($it)" } ?: "") +
+                        (g.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""),
+                    g.items, null, g.items.any { it.isSeries },
+                )
+            }
             1 -> ChartsScreen(vm) { chartDetail = it }
             2 -> FavoritesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
@@ -261,8 +268,9 @@ fun App(vm: MainViewModel) {
             }
         ) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { content() } }
     }
+    chartDetail?.let { ChartDetailSheet(vm, it, onFind = { r -> versions = r }) { chartDetail = null } }
+    versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it) { detail = null } }
-    chartDetail?.let { ChartDetailSheet(vm, it) { chartDetail = null } }
     CastRemoteSheet()
     val castMsg = Cast.message
     val ctx = LocalContext.current
@@ -346,11 +354,11 @@ fun LoginScreen(vm: MainViewModel) {
 
 // ======================= hledání =======================
 @Composable
-fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
+fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
     BackHandler(enabled = vm.searchedQuery.isNotEmpty()) { vm.clearSearch() }
     Column(Modifier.fillMaxSize()) {
         SearchHeader(vm)
-        if (vm.searchedQuery.isEmpty()) HistoryList(vm) else Results(vm, onOpen)
+        if (vm.searchedQuery.isEmpty()) HistoryList(vm) else Results(vm, onOpen, onOpenGroup)
     }
 }
 
@@ -485,8 +493,10 @@ fun FilterBar(vm: MainViewModel) {
 }
 
 @Composable
-fun Results(vm: MainViewModel, onOpen: (Item) -> Unit) {
+fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
     val visible = vm.visible()
+    // Video se seskupí podle titulu – klepnutím nabídka verzí (jazyk, kvalita) jako v Kodi.
+    val groups = if (vm.cat.video && vm.grouped) groupItems(visible) else null
     val grid = rememberLazyGridState()
     val nearEnd by remember {
         derivedStateOf {
@@ -512,16 +522,31 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit) {
         if (vm.total > 0) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val filtered = visible.size != vm.items.size
-                Text(
-                    "Nalezeno ${vm.total} souborů" + if (filtered) "  ·  po filtru ${visible.size}" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Nalezeno ${vm.total} souborů" +
+                            (if (filtered) " · po filtru ${visible.size}" else "") +
+                            (groups?.let { " · ${it.size} titulů" } ?: ""),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                    if (vm.cat.video) {
+                        TextButton(onClick = { vm.grouped = !vm.grouped }) {
+                            Text(if (vm.grouped) "Všechny soubory" else "Seskupit tituly")
+                        }
+                    }
+                }
             }
         }
-        items(visible, key = { it.f.ident }) { item ->
-            ResultCard(item, vm.isFavorite(item.f.ident), Modifier.animateItem()) { onOpen(item) }
+        if (groups != null) {
+            items(groups, key = { "g_" + it.key }) { g ->
+                Box(Modifier.animateItem()) { GroupCard(g) { onOpenGroup(g) } }
+            }
+        } else {
+            items(visible, key = { it.f.ident }) { item ->
+                ResultCard(item, vm.isFavorite(item.f.ident), Modifier.animateItem()) { onOpen(item) }
+            }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
@@ -759,6 +784,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                         val media = CastMedia(
                             url = link, title = item.title + ep, img = item.f.img,
                             mime = Cast.mimeFor(item.f.type, item.isAudio), startMs = start, isAudio = item.isAudio,
+                            ident = item.f.ident,
                         )
                         if (!Cast.playOnConnected(media)) castMedia = media
                     }
@@ -876,7 +902,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                     Text("Přehrát", style = MaterialTheme.typography.titleMedium)
                 }
             }
-            if ((item.isVideo || item.isAudio) && Cast.available) {
+            if (item.isVideo || item.isAudio) {
                 FilledTonalButton(
                     onClick = { act("tv") }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().height(50.dp),

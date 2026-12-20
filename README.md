@@ -16,7 +16,9 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - Material You barvy, světlý/tmavý motiv, adaptivní a tematická ikona, rozvržení na šířku a pro tablet
 - sdílení názvu z jiné aplikace (např. ČSFD) rovnou do hledání, zkratky na ikoně (Hledat, Oblíbené)
 - „Jiný přehrávač“ (např. VLC), stažení do složky Stažené, kopírování a poslání odkazu
-- pouštění na televizi přes Chromecast / Android TV s ovladačem v telefonu i v oznámení
+- nabídka verzí jako v Kodi: výsledky seskupené podle titulu, verze podle jazyka (CZ dabing, CZ titulky, SK, EN) a kvality, se zvukovými stopami a rozlišením
+- přehrávač s FFmpeg: zvuk AC3, E-AC3, DTS, TrueHD hraje vždy; větší vyrovnávací paměť a automatický nový pokus při výpadku
+- **televize**: nainstaluj stejné APK i do Android TV a jednou ho tam otevři – telefon pak posílá videa do TV appky (plný zvuk, MKV), ovládání z telefonu; záložně i Chromecast
 - žebříčky z TMDB (trendy, populární, nejlépe hodnocené, novinky, tipy, pro děti, žánry, vánoční, české pohádky) – klepnutím hledat na Webshare; API klíč se vkládá v appce, není v kódu
 - oblíbené soubory, stav VIP
 
