@@ -24,6 +24,6 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 
 ## Instalace
 APK se sestaví automaticky po každé změně (GitHub Actions).
-Stáhni `WebshareHledac.apk` z poslední verze v sekci **Releases** a nainstaluj ji.
+Stáhni `WebshareHledac-X.Y.Z.apk` z poslední verze v sekci **Releases** (číslo v názvu = verze appky, najdeš ji i v Účtu a na obrazovce v TV) a nainstaluj ji.
 Novější verze jde nainstalovat přes starší, protože APK se pokaždé podepisuje stejným klíčem `app/stabilni.keystore`.
 Klíč je veřejně v repozitáři, takže slouží jen pro tuhle osobní aplikaci.

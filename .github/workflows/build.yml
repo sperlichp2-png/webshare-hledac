@@ -12,17 +12,22 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Zjistit verzi
+        id: ver
+        run: echo "version=$(grep -oP "versionName '\K[^']+" app/build.gradle)" >> "$GITHUB_OUTPUT"
       - name: Build
         run: chmod +x gradlew && ./gradlew assembleRelease --stacktrace
-      - name: Prejmenovat APK
-        run: cp app/build/outputs/apk/release/app-release.apk WebshareHledac.apk
+      - name: Pojmenovat APK podle verze
+        run: cp app/build/outputs/apk/release/app-release.apk "WebshareHledac-${{ steps.ver.outputs.version }}.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: WebshareHledac-apk
-          path: WebshareHledac.apk
+          name: WebshareHledac-${{ steps.ver.outputs.version }}
+          path: WebshareHledac-${{ steps.ver.outputs.version }}.apk
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: Webshare hledač ${{ github.run_number }}
-          files: WebshareHledac.apk
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Webshare hledač ${{ steps.ver.outputs.version }}
+          body: "Verze ${{ steps.ver.outputs.version }} – nainstaluj soubor WebshareHledac-${{ steps.ver.outputs.version }}.apk do telefonu i do televize."
+          files: WebshareHledac-${{ steps.ver.outputs.version }}.apk
           make_latest: true
+          overwrite_files: true

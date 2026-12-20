@@ -328,6 +328,7 @@ private fun TvScreen(name: String, ips: List<String>) {
                 Modifier.size(140.dp).clip(CircleShape).background(cs.primary),
             )
             Text("Webshare hledač", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
+            Text("verze ${BuildConfig.VERSION_NAME}", fontSize = 18.sp, color = cs.onSurfaceVariant)
             Text("✅ Televize je připravená", fontSize = 26.sp, color = cs.primary, fontWeight = FontWeight.SemiBold)
             if (ips.isNotEmpty()) {
                 Text("IP adresa televize: ${ips.joinToString(", ")}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
