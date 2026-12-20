@@ -308,16 +308,27 @@ fun App(vm: MainViewModel) {
             }
         }
     }
-    val localVoice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
+    val voiceScope = rememberCoroutineScope()
     val isTv = isTvDevice(ctx)
-    val voice: () -> Unit = {
-        if (isTv && TvBridge.requestPhoneVoice()) {
-            Toast.makeText(ctx, "🎤 Mluv do telefonu…", Toast.LENGTH_SHORT).show()
-        } else if (isTv && !TvBridge.phoneReady) {
-            Toast.makeText(ctx, "Telefon nenalezen – otevři v něm PvS Cinema (stejná Wi-Fi). Zkouším mikrofon televize…", Toast.LENGTH_LONG).show()
-            localVoice()
-        } else localVoice()
+    // 🎤 pro telefon: hledá a ovládá přímo v telefonu (nebo to, co hraje přes Chromecast).
+    val phoneVoice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
+    // 🎤 pro televizi: poslouchá telefon, výsledek se pošle do PvS Cinema v televizi.
+    val tvVoice = rememberVoiceInput("📺 Mluv pro televizi – název, „pusť Matrix“, „pauza“…") { text ->
+        voiceScope.launch {
+            val t = TvLink.target(ctx)
+            val ok = t != null && TvLink.post(t, "/voice", org.json.JSONObject().put("text", text))
+            Toast.makeText(
+                ctx,
+                when {
+                    ok -> "📺 ${t?.name}: „$text“"
+                    t == null -> "Televizi s PvS Cinema jsem v síti nenašel. Je zapnutá?"
+                    else -> "Televize neodpověděla."
+                },
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
+    val voice: () -> Unit = phoneVoice
     LaunchedEffect(vm.voiceRequest) { if (vm.voiceRequest > 0) voice() }
     LaunchedEffect(vm.voicePlay) {
         vm.voicePlay?.let { q ->
@@ -334,7 +345,7 @@ fun App(vm: MainViewModel) {
 
     val content: @Composable () -> Unit = {
         when (vm.tab) {
-            0 -> SearchScreen(vm, onVoice = voice, onOpen = { detail = it }) { g ->
+            0 -> SearchScreen(vm, onVoice = phoneVoice, onVoiceTv = if (isTv) null else tvVoice, onOpen = { detail = it }) { g ->
                 versions = VersionsRequest(
                     g.title + (g.year?.let { " ($it)" } ?: "") +
                         (g.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""),
@@ -400,7 +411,7 @@ fun App(vm: MainViewModel) {
     chartDetail?.let { ChartDetailSheet(vm, it, onFind = { r -> versions = r }) { chartDetail = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it) { detail = null } }
-    CastRemoteSheet(onVoice = voice)
+    CastRemoteSheet(onVoice = { if (Cast.onTvApp) tvVoice() else phoneVoice() })
     val castMsg = Cast.message
     LaunchedEffect(castMsg) {
         if (castMsg != null && !Cast.showRemote) Toast.makeText(ctx, castMsg, Toast.LENGTH_LONG).show()
@@ -490,10 +501,16 @@ fun LoginScreen(vm: MainViewModel) {
 
 // ======================= hledání =======================
 @Composable
-fun SearchScreen(vm: MainViewModel, onVoice: () -> Unit, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
+fun SearchScreen(
+    vm: MainViewModel,
+    onVoice: () -> Unit,
+    onVoiceTv: (() -> Unit)?,
+    onOpen: (Item) -> Unit,
+    onOpenGroup: (TitleGroup) -> Unit,
+) {
     BackHandler(enabled = vm.searchedQuery.isNotEmpty()) { vm.clearSearch() }
     Column(Modifier.fillMaxSize()) {
-        SearchHeader(vm, onVoice)
+        SearchHeader(vm, onVoice, onVoiceTv)
         if (vm.searchedQuery.isEmpty()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { HomeScreen(vm, onOpen) }
         } else Results(vm, onOpen, onOpenGroup)
@@ -501,7 +518,7 @@ fun SearchScreen(vm: MainViewModel, onVoice: () -> Unit, onOpen: (Item) -> Unit,
 }
 
 @Composable
-fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit) {
+fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit, onVoiceTv: (() -> Unit)? = null) {
     val focus = LocalFocusManager.current
     val cs = MaterialTheme.colorScheme
     val requester = remember { FocusRequester() }
@@ -527,8 +544,24 @@ fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit) {
             trailingIcon = {
                 if (vm.query.isNotEmpty()) {
                     IconButton(onClick = { vm.clearSearch() }) { Icon(Icons.Filled.Clear, "Smazat") }
-                } else {
+                } else if (onVoiceTv == null) {
                     IconButton(onClick = onVoice) { Text("🎤", fontSize = 20.sp) }
+                } else {
+                    // Mikrofon: pro telefon, nebo pro televizi
+                    var micMenu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { micMenu = true }) { Text("🎤", fontSize = 20.sp) }
+                        DropdownMenu(expanded = micMenu, onDismissRequest = { micMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("📱  Hlasem v telefonu") },
+                                onClick = { micMenu = false; onVoice() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("📺  Hlasem pro televizi") },
+                                onClick = { micMenu = false; onVoiceTv() },
+                            )
+                        }
+                    }
                 }
             },
             singleLine = true,

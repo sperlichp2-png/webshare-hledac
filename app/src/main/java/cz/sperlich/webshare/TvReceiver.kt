@@ -95,7 +95,7 @@ fun handleTvVoice(ctx: Context, text: String) {
             Intent(ctx, MainActivity::class.java)
                 .setAction(if (cmd.play) MainActivity.ACTION_VOICE_PLAY else Intent.ACTION_SEND)
                 .putExtra(Intent.EXTRA_TEXT, cmd.query)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         )
         is VoiceCmd.Volume -> {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
