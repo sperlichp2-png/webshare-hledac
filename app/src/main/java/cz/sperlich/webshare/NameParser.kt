@@ -1,0 +1,136 @@
+package cz.sperlich.webshare
+
+import java.text.Normalizer
+
+/** Rozpoznání kvality, jazyka, epizody a čistého názvu z názvu souboru (pravidla z Kodi doplňku). */
+object NameParser {
+    val QUALITIES = listOf("4K", "1080p", "720p", "SD")
+    val LANGS = listOf("CZ", "CZ tit", "SK", "EN")
+
+    private val VIDEO_EXT = setOf(
+        "mkv", "mp4", "avi", "m4v", "ts", "wmv", "mov", "mpg", "mpeg", "webm", "m2ts", "vob", "flv", "3gp"
+    )
+    private val AUDIO_EXT = setOf("mp3", "flac", "m4a", "aac", "ogg", "wav", "opus", "wma", "ape")
+
+    private val EP = listOf(
+        Regex("[Ss](\\d{1,2})\\s?[._-]?\\s?[Ee](\\d{1,3})"),
+        Regex("(?<!\\d)(\\d{1,2})[xX](\\d{2,3})(?!\\d)"),
+    )
+    private val SEASON = Regex(
+        "(?i)(\\bs\\d{1,2}\\b|\\bseason\\s?\\d{1,2}\\b|\\b\\d{1,2}\\s?\\.?\\s?(serie|série|rada|řada)\\b|\\bcela serie\\b)"
+    )
+    private val YEAR = Regex("(?<!\\d)(19[2-9]\\d|20[0-4]\\d)(?!\\d)")
+
+    private val Q = listOf(
+        "4K" to Regex("2160p|\\b4k\\b|\\buhd\\b", RegexOption.IGNORE_CASE),
+        "1080p" to Regex("1080[pi]|full\\s?hd|\\bfhd\\b", RegexOption.IGNORE_CASE),
+        "720p" to Regex("720p|\\bhd\\s?rip\\b|\\bhdtv\\b", RegexOption.IGNORE_CASE),
+        "SD" to Regex(
+            "480p|576p|360p|dvd\\s?rip|\\bdvd\\b|xvid|divx|\\bsd\\b|\\bvhs\\b|\\btvrip\\b|\\bcam\\b",
+            RegexOption.IGNORE_CASE
+        ),
+    )
+    private val CUT = Regex(
+        "(?i)\\b(cz|sk|en|eng|cze|czech|dabing|dab|titulky|tit|bluray|blu ray|bdrip|brrip|webrip|web dl|webdl|web|" +
+            "hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|2160p|1080p|1080i|720p|480p|4k|uhd|remux|hdr|dts|ac3|aac)\\b"
+    )
+
+    private val CZ_T = setOf("cz", "cze", "czech", "cesky", "cestina", "czdab", "czdabing", "czsk", "dabcz", "dabingcz", "czdub")
+    private val DUB_T = setOf("dabing", "dab", "dabingem", "dub", "dubbing", "czdab", "czdabing", "dabcz", "dabingcz", "czdub")
+    private val TIT_T = setOf("tit", "titulky", "titulkama", "cztit", "cztitulky", "sub", "subs", "subtitles")
+    private val SK_T = setOf("sk", "slovak", "slovensky", "skdab", "skdabing")
+    private val EN_T = setOf("en", "eng", "english")
+    private val SCENE_T = setOf(
+        "bluray", "bdrip", "brrip", "web", "webrip", "webdl", "dl", "x264", "x265", "h264", "h265", "hevc",
+        "amzn", "nf", "dsnp", "hmax", "atvp", "yify", "yts", "rarbg", "proper", "repack", "ddp5", "aac"
+    )
+
+    fun ext(f: WsFile): String = f.type.ifEmpty { f.name.substringAfterLast('.', "").lowercase() }
+    fun isVideo(f: WsFile) = ext(f) in VIDEO_EXT
+    fun isAudio(f: WsFile) = ext(f) in AUDIO_EXT
+
+    fun stripDiacritics(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+    private fun tokens(s: String): Set<String> =
+        stripDiacritics(s).lowercase().split(Regex("[\\W_]+")).filter { it.isNotEmpty() }.toSet()
+
+    private fun spaced(name: String) = name.replace('.', ' ').replace('_', ' ')
+
+    fun quality(name: String): String {
+        val n = spaced(name)
+        return Q.firstOrNull { it.second.containsMatchIn(n) }?.first ?: ""
+    }
+
+    /** "CZ", "CZ tit", "SK", "EN" nebo "" (neznámý). */
+    fun lang(name: String): String {
+        val t = tokens(name)
+        fun any(set: Set<String>) = t.any { it in set }
+        return when {
+            any(SK_T) && !any(CZ_T) -> "SK"
+            any(CZ_T) || any(DUB_T) -> if (any(TIT_T) && !any(DUB_T)) "CZ tit" else "CZ"
+            any(TIT_T) -> "CZ tit"
+            any(EN_T) || any(SCENE_T) -> "EN"
+            else -> ""
+        }
+    }
+
+    fun episode(name: String): Pair<Int, Int>? {
+        for (rx in EP) {
+            val m = rx.find(name) ?: continue
+            val s = m.groupValues[1].toIntOrNull() ?: continue
+            val e = m.groupValues[2].toIntOrNull() ?: continue
+            return s to e
+        }
+        return null
+    }
+
+    fun seasonPack(name: String): Boolean = SEASON.containsMatchIn(spaced(name))
+
+    fun year(name: String): Int? = YEAR.find(name)?.value?.toIntOrNull()
+
+    fun cleanTitle(name: String): String {
+        var s = name
+        val dot = s.lastIndexOf('.')
+        if (dot > 0 && s.length - dot <= 5) s = s.substring(0, dot)
+        s = spaced(s).replace(Regex("\\s+"), " ").trim()
+        val cuts = mutableListOf<Int>()
+        YEAR.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
+        EP.forEach { rx -> rx.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) } }
+        SEASON.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
+        CUT.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
+        Regex("[\\[(]").find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
+        val cut = cuts.minOrNull()
+        val title = (if (cut != null) s.substring(0, cut) else s).trim(' ', '-', '–', '(', '[', ',')
+        return title.ifEmpty { s }
+    }
+}
+
+/** Soubor z Webshare s předpočítanými údaji pro zobrazení. */
+data class Item(
+    val f: WsFile,
+    val title: String,
+    val quality: String,
+    val lang: String,
+    val episode: Pair<Int, Int>?,
+    val seasonPack: Boolean,
+    val year: Int?,
+    val isVideo: Boolean,
+    val isAudio: Boolean,
+) {
+    val isSeries get() = episode != null || seasonPack
+
+    companion object {
+        fun of(f: WsFile) = Item(
+            f = f,
+            title = NameParser.cleanTitle(f.name),
+            quality = NameParser.quality(f.name),
+            lang = NameParser.lang(f.name),
+            episode = NameParser.episode(f.name),
+            seasonPack = NameParser.seasonPack(f.name),
+            year = NameParser.year(f.name),
+            isVideo = NameParser.isVideo(f),
+            isAudio = NameParser.isAudio(f),
+        )
+    }
+}
