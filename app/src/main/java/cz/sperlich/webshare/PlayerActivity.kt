@@ -94,7 +94,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_SIZE = "size"
         const val EXTRA_ADULT = "adult"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
-        private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
+        val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f, "Extra" to 2.0f)
         private val ROTATIONS = listOf(
             "🔄 Šířka" to "Na šířku (otáčí se jen mezi oběma stranami)",
             "🔄 Výška" to "Na výšku",
@@ -900,10 +900,15 @@ class PlayerActivity : ComponentActivity() {
     // ---------------- titulky ----------------
     private fun applySubtitleStyle() {
         val sv: SubtitleView = playerView.subtitleView ?: return
+        val bg = prefs.getBoolean("pozadi_titulku", false)
         sv.setStyle(
             CaptionStyleCompat(
-                Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.DEFAULT_BOLD,
+                Color.WHITE,
+                if (bg) Color.argb(170, 0, 0, 0) else Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                if (bg) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD,
             )
         )
         sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.getFloat("velikost_titulku", 1.0f))

@@ -778,6 +778,10 @@ fun AccountScreen(vm: MainViewModel) {
         }
 
         HorizontalDivider()
+        SectionTitle("Titulky")
+        SubtitleSettings()
+
+        HorizontalDivider()
         SectionTitle("Hledání")
         SettingSwitch(
             "🔞 Obsah pro dospělé (18+)",
@@ -832,7 +836,7 @@ fun AccountScreen(vm: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (syncing) "Posílám…" else "🔄 Poslat nastavení do televize") }
             Text(
-                "Pošle přihlášení k Webshare, klíč pro žebříčky a vzhled – v televizi pak nic nevyplňuješ.",
+                "Pošle přihlášení k Webshare, klíč pro žebříčky, vzhled a nastavení titulků – v televizi pak nic nevyplňuješ.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
             if (textDialog) SendTextDialog { textDialog = false }
@@ -1094,4 +1098,57 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
         }
     }
     castMedia?.let { m -> CastPicker(m) { castMedia = null } }
+}
+
+
+/** Velikost a pozadí titulků (platí pro přehrávač v telefonu i v televizi). */
+@Composable
+fun SubtitleSettings() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("prehravac", Context.MODE_PRIVATE) }
+    var size by remember { mutableStateOf(prefs.getFloat("velikost_titulku", 1.0f)) }
+    var bg by remember { mutableStateOf(prefs.getBoolean("pozadi_titulku", false)) }
+    Text("Velikost titulků", style = MaterialTheme.typography.bodyLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayerActivity.SUB_SIZES.forEach { (label, v) ->
+            FilterChip(
+                selected = size == v,
+                onClick = {
+                    size = v
+                    prefs.edit().putFloat("velikost_titulku", v).apply()
+                },
+                label = { Text(label) },
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.focusRing(RoundedCornerShape(50)),
+            )
+        }
+    }
+    // Náhled
+    Box(
+        Modifier.fillMaxWidth().height(96.dp).clip(MaterialTheme.shapes.medium)
+            .background(Brush.verticalGradient(listOf(Color(0xFF2B3A55), Color(0xFF0B0F1A)))),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Text(
+            "Ukázka titulků – takhle budou vypadat",
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = (15 * size).sp,
+            textAlign = TextAlign.Center,
+            style = if (bg) MaterialTheme.typography.bodyLarge
+            else MaterialTheme.typography.bodyLarge.copy(
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f)
+            ),
+            modifier = Modifier.padding(10.dp)
+                .then(if (bg) Modifier.background(Color.Black.copy(alpha = 0.66f)).padding(horizontal = 6.dp) else Modifier),
+        )
+    }
+    SettingSwitch("Tmavé pozadí pod titulky", "Lépe čitelné na světlém obraze", bg) {
+        bg = it
+        prefs.edit().putBoolean("pozadi_titulku", it).apply()
+    }
+    Text(
+        "Změna se projeví při dalším spuštění videa. Do televize ji dostaneš tlačítkem Poslat nastavení do televize.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

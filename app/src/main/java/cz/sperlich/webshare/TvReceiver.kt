@@ -271,6 +271,10 @@ class TvReceiverService : Service() {
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
             if (j.has("adult")) st.showAdult = j.optBoolean("adult")
+            getSharedPreferences("prehravac", Context.MODE_PRIVATE).edit().apply {
+                if (j.has("subSize")) putFloat("velikost_titulku", j.optDouble("subSize", 1.0).toFloat())
+                if (j.has("subBg")) putBoolean("pozadi_titulku", j.optBoolean("subBg"))
+            }.apply()
             // Appku v TV znovu spustit, ať načte nové přihlášení a klíč.
             onMain {
                 startActivity(

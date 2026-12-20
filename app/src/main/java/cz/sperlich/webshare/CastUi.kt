@@ -361,5 +361,10 @@ suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): S
         .put("theme", vm.themeMode)
         .put("dynamic", vm.dynamicColor)
         .put("adult", vm.showAdult)
+        .apply {
+            val pp = ctx.getSharedPreferences("prehravac", android.content.Context.MODE_PRIVATE)
+            put("subSize", pp.getFloat("velikost_titulku", 1.0f).toDouble())
+            put("subBg", pp.getBoolean("pozadi_titulku", false))
+        }
     return if (TvLink.post(t, "/sync", body)) "Nastavení posláno do televize ${t.name} ✔" else "Televize neodpověděla."
 }
