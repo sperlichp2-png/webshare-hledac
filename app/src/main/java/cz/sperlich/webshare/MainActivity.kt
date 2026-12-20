@@ -182,9 +182,10 @@ class MainActivity : ComponentActivity() {
         pollJob?.cancel()
         pollJob = lifecycleScope.launch {
             while (true) {
-                val host = TvDiscovery.savedHost(this@MainActivity)
-                if (host.isNotEmpty()) {
-                    val t = TvTarget(TvDiscovery.savedName(this@MainActivity), host, TvReceiverService.PORT)
+                val t = Cast.currentTv ?: TvDiscovery.savedHost(this@MainActivity).takeIf { it.isNotEmpty() }?.let {
+                    TvTarget(TvDiscovery.savedName(this@MainActivity), it, TvReceiverService.PORT)
+                } ?: TvDiscovery.targets.firstOrNull()
+                if (t != null) {
                     val r = TvLink.get(t, "/voicewait")
                     if (r?.optBoolean("pending") == true) {
                         voiceTv = t
@@ -212,7 +213,10 @@ class MainActivity : ComponentActivity() {
 
     /** Televize: tlačítko mikrofonu na ovladači → mluvit do telefonu. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (isTvDevice(this) && (event.keyCode == android.view.KeyEvent.KEYCODE_SEARCH || event.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST)) {
+        if (isTvDevice(this) && event.keyCode in setOf(
+                android.view.KeyEvent.KEYCODE_SEARCH, android.view.KeyEvent.KEYCODE_VOICE_ASSIST, android.view.KeyEvent.KEYCODE_ASSIST,
+            )
+        ) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) vm.voiceRequest++
             return true
         }
@@ -310,7 +314,7 @@ fun App(vm: MainViewModel) {
         if (isTv && TvBridge.requestPhoneVoice()) {
             Toast.makeText(ctx, "🎤 Mluv do telefonu…", Toast.LENGTH_SHORT).show()
         } else if (isTv && !TvBridge.phoneReady) {
-            Toast.makeText(ctx, "Otevři PvS Cinema v telefonu – mikrofon pak půjde přes něj. Zkouším mikrofon televize…", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, "Telefon nenalezen – otevři v něm PvS Cinema (stejná Wi-Fi). Zkouším mikrofon televize…", Toast.LENGTH_LONG).show()
             localVoice()
         } else localVoice()
     }

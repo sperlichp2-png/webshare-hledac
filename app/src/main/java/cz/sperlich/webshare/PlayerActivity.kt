@@ -342,6 +342,7 @@ class PlayerActivity : ComponentActivity() {
             pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
         }
         pills.add(pill("🎧 Zvuk") { audioDialog() })
+        if (isTv) pills.add(pill("🎤 Hlas") { phoneVoice() })
         val zoomPill = pill(if (zoomed) "⤡ Celé" else "⤢ Vyplnit") {}
         zoomPill.setOnClickListener {
             zoomed = !zoomed
@@ -456,6 +457,12 @@ class PlayerActivity : ComponentActivity() {
         flash(if (seekTotal >= 0) "⏩ +$txt" else "⏪ −$txt")
     }
 
+    /** V TV: požádat telefon s otevřenou appkou o hlasový příkaz. */
+    private fun phoneVoice() {
+        if (TvBridge.requestPhoneVoice()) flash("🎤 Mluv do telefonu…")
+        else flash("Telefon nenalezen – otevři v něm PvS Cinema (stejná Wi-Fi) a zkus to znovu")
+    }
+
     private fun flash(text: String) {
         hint.text = text
         hint.visibility = View.VISIBLE
@@ -517,9 +524,9 @@ class PlayerActivity : ComponentActivity() {
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Tlačítko mikrofonu na ovladači: poslouchat přes telefon s otevřenou appkou.
-        if (isTv && (event.keyCode == KeyEvent.KEYCODE_SEARCH || event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST)) {
-            if (event.action == KeyEvent.ACTION_DOWN && TvBridge.requestPhoneVoice()) flash("🎤 Mluv do telefonu…")
-            if (TvBridge.phoneReady) return true
+        if (isTv && event.keyCode in setOf(KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST)) {
+            if (event.action == KeyEvent.ACTION_DOWN) phoneVoice()
+            return true
         }
         if (isTv && ::playerView.isInitialized) {
             val p = player

@@ -229,10 +229,29 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                Modifier.size(72.dp).clip(CircleShape).background(cs.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) { Text("📺", fontSize = 36.sp) }
+            Box(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier.size(72.dp).clip(CircleShape).background(cs.primaryContainer).align(Alignment.Center),
+                    contentAlignment = Alignment.Center,
+                ) { Text("📺", fontSize = 36.sp) }
+                // Další možnosti schované v nabídce ⋮
+                var menu by remember { mutableStateOf(false) }
+                Box(Modifier.align(Alignment.TopEnd)) {
+                    TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 26.sp) }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("🎤  Ovládat hlasem") },
+                            onClick = { menu = false; onVoice() },
+                        )
+                        if (Cast.onTvApp) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("⌨️  Napsat text do TV") },
+                                onClick = { menu = false; textDialog = true },
+                            )
+                        }
+                    }
+                }
+            }
             Text(
                 if (Cast.connecting) "Připojuji se…" else "Hraje na: ${Cast.deviceName}",
                 style = MaterialTheme.typography.labelLarge, color = cs.primary,
@@ -277,24 +296,10 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
                 FilledTonalButton(onClick = { Cast.changeVolume(-0.05) }) { Text("🔉 Tišeji") }
                 FilledTonalButton(onClick = { Cast.changeVolume(0.05) }) { Text("🔊 Hlasitěji") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onVoice, modifier = Modifier.weight(1f)) { Text("🎤 Hlasem") }
-                if (Cast.onTvApp) {
-                    FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.weight(1f)) { Text("⌨️ Text do TV") }
-                }
-            }
-            Text(
-                "Řekni třeba: „pauza“, „pokračuj“, „přetoč o 5 minut“, „zpět o 30 sekund“, " +
-                    "„hlasitěji“, „konec“ nebo „pusť Pelíšky na televizi“.",
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            )
             OutlinedButton(onClick = { Cast.stop() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ukončit přehrávání na televizi")
             }
-            Text(
-                "Televize si video stahuje sama, telefon můžeš zamknout. Ovládání najdeš i v oznámení.",
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            )
+
         }
     }
 }
