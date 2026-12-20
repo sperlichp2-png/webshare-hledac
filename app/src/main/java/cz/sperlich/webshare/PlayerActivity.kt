@@ -88,6 +88,11 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_AUDIO = "audio"
         const val EXTRA_START = "start"
         const val EXTRA_TV = "tv"
+        const val EXTRA_NAME = "name"
+        const val EXTRA_IMG = "img"
+        const val EXTRA_TYPE = "type"
+        const val EXTRA_SIZE = "size"
+        const val EXTRA_ADULT = "adult"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
         private val ROTATIONS = listOf(
@@ -633,7 +638,10 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) retries = 0
-                if (state == Player.STATE_ENDED && ident.isNotEmpty()) positions.edit().remove(ident).apply()
+                if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
+                    positions.edit().remove(ident).apply()
+                    WatchStore.remove(this@PlayerActivity, ident)
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
@@ -1096,8 +1104,29 @@ class PlayerActivity : ComponentActivity() {
         val pos = p.currentPosition
         val dur = p.duration
         val edit = positions.edit()
-        if (pos > 30_000 && (dur <= 0 || pos < dur - 120_000)) edit.putLong(ident, pos) else edit.remove(ident)
+        val unfinished = pos > 30_000 && (dur <= 0 || pos < dur - 120_000)
+        if (unfinished) edit.putLong(ident, pos) else edit.remove(ident)
         edit.apply()
+        // Pokračovat v přehrávání (bez obsahu pro dospělé a bez hudby).
+        val adult = intent.getBooleanExtra(EXTRA_ADULT, false)
+        if (unfinished && !adult && !isAudio) {
+            WatchStore.upsert(
+                this,
+                Watch(
+                    ident = ident,
+                    name = intent.getStringExtra(EXTRA_NAME) ?: title,
+                    title = title,
+                    img = intent.getStringExtra(EXTRA_IMG) ?: "",
+                    type = intent.getStringExtra(EXTRA_TYPE) ?: "",
+                    size = intent.getLongExtra(EXTRA_SIZE, 0L),
+                    pos = pos,
+                    dur = if (dur > 0) dur else 0L,
+                    time = System.currentTimeMillis(),
+                ),
+            )
+        } else if (!unfinished) {
+            WatchStore.remove(this, ident)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

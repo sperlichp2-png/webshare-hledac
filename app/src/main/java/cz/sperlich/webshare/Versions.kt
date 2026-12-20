@@ -250,7 +250,10 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 if (tv) {
                     val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
-                    val media = CastMedia(link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident)
+                    val media = CastMedia(
+                        link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident,
+                        name = item.f.name, type = item.f.type, size = item.f.size, adult = NameParser.looksAdult(item.f.name),
+                    )
                     if (!Cast.playOnConnected(media)) {
                         // Zkusit naposledy použitou televizi s PvS Cinema, jinak nabídnout výběr.
                         val host = TvDiscovery.savedHost(ctx)
@@ -263,12 +266,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     }
                 } else {
                     ctx.startActivity(
-                        Intent(ctx, PlayerActivity::class.java)
-                            .putExtra(PlayerActivity.EXTRA_URL, link)
-                            .putExtra(PlayerActivity.EXTRA_TITLE, item.title + ep)
-                            .putExtra(PlayerActivity.EXTRA_QUERY, item.title + ep)
-                            .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
-                            .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
+                        playerIntent(ctx, item, link, item.title + ep, false)
                     )
                 }
             } catch (e: WebshareException) {

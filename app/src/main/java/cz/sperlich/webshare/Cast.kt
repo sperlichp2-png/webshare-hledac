@@ -66,6 +66,10 @@ data class CastMedia(
     val startMs: Long,
     val isAudio: Boolean,
     val ident: String = "",
+    val name: String = "",
+    val type: String = "",
+    val size: Long = 0L,
+    val adult: Boolean = false,
 )
 
 /**
@@ -144,7 +148,8 @@ object Cast {
             val r = tvCall(
                 "/play",
                 JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
-                    .put("img", m.img).put("ident", m.ident),
+                    .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
+                    .put("size", m.size).put("adult", m.adult),
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {

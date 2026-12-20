@@ -174,6 +174,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.reloadWatching()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -406,7 +411,9 @@ fun SearchScreen(vm: MainViewModel, onVoice: () -> Unit, onOpen: (Item) -> Unit,
     BackHandler(enabled = vm.searchedQuery.isNotEmpty()) { vm.clearSearch() }
     Column(Modifier.fillMaxSize()) {
         SearchHeader(vm, onVoice)
-        if (vm.searchedQuery.isEmpty()) HistoryList(vm) else Results(vm, onOpen, onOpenGroup)
+        if (vm.searchedQuery.isEmpty()) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { HomeScreen(vm, onOpen) }
+        } else Results(vm, onOpen, onOpenGroup)
     }
 }
 
@@ -938,19 +945,15 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                         val media = CastMedia(
                             url = link, title = item.title + ep, img = item.f.img,
                             mime = Cast.mimeFor(item.f.type, item.isAudio), startMs = start, isAudio = item.isAudio,
-                            ident = item.f.ident,
+                            ident = item.f.ident, name = item.f.name, type = item.f.type, size = item.f.size,
+                            adult = vm.cat == Cat.EROTIKA || NameParser.looksAdult(item.f.name),
                         )
                         if (!Cast.playOnConnected(media)) castMedia = media
                     }
                     "play" -> {
                         val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                         ctx.startActivity(
-                            Intent(ctx, PlayerActivity::class.java)
-                                .putExtra(PlayerActivity.EXTRA_URL, link)
-                                .putExtra(PlayerActivity.EXTRA_TITLE, item.title + ep)
-                                .putExtra(PlayerActivity.EXTRA_QUERY, item.title + ep)
-                                .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
-                                .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
+                            playerIntent(ctx, item, link, item.title + ep, vm.cat == Cat.EROTIKA)
                         )
                     }
                     "other" -> {

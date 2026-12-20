@@ -228,6 +228,11 @@ class TvReceiverService : Service() {
                         .putExtra(PlayerActivity.EXTRA_QUERY, j.optString("title"))
                         .putExtra(PlayerActivity.EXTRA_IDENT, j.optString("ident"))
                         .putExtra(PlayerActivity.EXTRA_START, j.optLong("start", 0L))
+                        .putExtra(PlayerActivity.EXTRA_NAME, j.optString("name").ifEmpty { j.optString("title") })
+                        .putExtra(PlayerActivity.EXTRA_IMG, j.optString("img"))
+                        .putExtra(PlayerActivity.EXTRA_TYPE, j.optString("type"))
+                        .putExtra(PlayerActivity.EXTRA_SIZE, j.optLong("size"))
+                        .putExtra(PlayerActivity.EXTRA_ADULT, j.optBoolean("adult"))
                         .putExtra(PlayerActivity.EXTRA_TV, true)
                 )
             }

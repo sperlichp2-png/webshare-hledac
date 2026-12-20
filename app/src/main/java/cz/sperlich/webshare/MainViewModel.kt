@@ -116,6 +116,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val infoCache = mutableStateMapOf<String, FileInfo>()
     var grouped by mutableStateOf(true)
 
+    /** Rozkoukané filmy a díly (Pokračovat v přehrávání). */
+    val watching = mutableStateListOf<Watch>().apply { addAll(WatchStore.list(app)) }
+
+    fun reloadWatching() {
+        watching.clear()
+        watching.addAll(WatchStore.list(getApplication()))
+    }
+
     val history = mutableStateListOf<String>().apply { addAll(store.history()) }
     val favorites = mutableStateListOf<WsFile>().apply { addAll(store.favorites()) }
 
@@ -167,8 +175,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (text.isEmpty()) return
         query = text
         searchedQuery = text
-        history.clear()
-        history.addAll(store.addHistory(text))
+        // Hledání v Erotice a hledání pro dospělé se do historie neukládá.
+        if (cat != Cat.EROTIKA && !NameParser.looksAdult(text)) {
+            history.clear()
+            history.addAll(store.addHistory(text))
+        }
         restart()
     }
 
