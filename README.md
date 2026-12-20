@@ -8,7 +8,7 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - kategorie: Video, Filmy, Seriály, Hudba, Obrázky, Archivy, Dokumenty, Erotika (lze skrýt v Účtu), Vše
 - filtry kvality (4K, 1080p, 720p, SD) a jazyka (CZ, CZ tit, SK, EN), řazení
 - detail souboru: rozlišení, délka, zvukové stopy, hodnocení
-- přehrávač přes celý displej (i výřez kamery), přepínač Vyplnit / Celé video
+- přehrávač přes celý displej (i výřez kamery), přepínač Vyplnit / Celé video, otáčení (na šířku / na výšku / automaticky)
 - posuvníky jasu (vlevo) a hlasitosti (vpravo): tlačítkem, tažením prstu nebo tlačítky hlasitosti
 - výběr zvukové stopy (preferuje češtinu), zesílení tichého zvuku, upozornění na nepodporovaný zvuk (DTS)
 - titulky: výběr, vypnutí, velikost, hledání českých titulků přímo na Webshare (i ve Windows-1250)

@@ -25,6 +25,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -78,6 +79,11 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_AUDIO = "audio"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         private val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f)
+        private val ROTATIONS = listOf(
+            "🔄 Na šířku" to "Na šířku (otáčí se jen mezi oběma stranami)",
+            "🔄 Na výšku" to "Na výšku",
+            "🔄 Automaticky" to "Otáčí se podle toho, jak držíš telefon",
+        )
         private val BOOSTS = listOf("Vypnuto" to 0, "+4 dB" to 400, "+8 dB" to 800, "+12 dB" to 1200)
     }
 
@@ -124,7 +130,7 @@ class PlayerActivity : ComponentActivity() {
         title = intent.getStringExtra(EXTRA_TITLE) ?: ""
         query = intent.getStringExtra(EXTRA_QUERY) ?: title
         isAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
-        if (!isAudio) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (!isAudio) applyOrientation(prefs.getInt("otoceni", 0))
 
         // Opravdu celá obrazovka: i oblast výřezu kamery, bez lišt.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -175,15 +181,18 @@ class PlayerActivity : ComponentActivity() {
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
         applySubtitleStyle()
 
-        // Horní lišta s názvem a tlačítky (ukazuje se spolu s ovládáním přehrávače).
+        // Horní lišta: název a pod ním vodorovně posuvná tlačítka (vejdou se i na výšku).
         topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.argb(200, 0, 0, 0), Color.argb(0, 0, 0, 0)),
             )
             setPadding(dp(16), dp(12), dp(16), dp(32))
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         val back = TextView(this).apply {
             text = "‹"
@@ -200,12 +209,25 @@ class PlayerActivity : ComponentActivity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        topBar.addView(back)
-        topBar.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        topBar.addView(pill("☀ Jas") { showSlider(brightSlider) })
-        topBar.addView(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
-        topBar.addView(pill("🎧 Zvuk") { audioDialog() })
-        topBar.addView(pill("💬 Titulky") { subtitleDialog() })
+        titleRow.addView(back)
+        titleRow.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(titleRow)
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), dp(8), 0)
+        }
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(buttons)
+        }
+        topBar.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+
+        buttons.addView(pill("☀ Jas") { showSlider(brightSlider) })
+        buttons.addView(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
+        buttons.addView(pill("🎧 Zvuk") { audioDialog() })
+        buttons.addView(pill("💬 Titulky") { subtitleDialog() })
         val zoomPill = pill(if (zoomed) "⤡ Celé video" else "⤢ Vyplnit") {}
         zoomPill.setOnClickListener {
             zoomed = !zoomed
@@ -214,7 +236,19 @@ class PlayerActivity : ComponentActivity() {
             zoomPill.text = if (zoomed) "⤡ Celé video" else "⤢ Vyplnit"
             flash(if (zoomed) "Obraz vyplňuje celý displej (okraje se oříznou)" else "Celé video bez ořezu")
         }
-        topBar.addView(zoomPill)
+        buttons.addView(zoomPill)
+        if (!isAudio) {
+            val rotatePill = pill(ROTATIONS[prefs.getInt("otoceni", 0)].first) {}
+            rotatePill.setOnClickListener {
+                val next = (prefs.getInt("otoceni", 0) + 1) % ROTATIONS.size
+                prefs.edit().putInt("otoceni", next).apply()
+                applyOrientation(next)
+                rotatePill.text = ROTATIONS[next].first
+                flash(ROTATIONS[next].second)
+            }
+            buttons.addView(rotatePill)
+        }
+        (buttons.getChildAt(0).layoutParams as LinearLayout.LayoutParams).marginStart = 0
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
             val c = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
@@ -268,6 +302,14 @@ class PlayerActivity : ComponentActivity() {
             if (vis == View.VISIBLE) hideBars()
         })
         setContentView(root)
+    }
+
+    private fun applyOrientation(mode: Int) {
+        requestedOrientation = when (mode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
     }
 
     private fun flash(text: String) {
