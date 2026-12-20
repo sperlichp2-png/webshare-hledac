@@ -425,6 +425,44 @@ class PlayerActivity : ComponentActivity() {
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).roundToInt().coerceIn(0, max), 0)
     }
 
+    /**
+     * Dálkový ovladač TV: když je ovládání schované, OK/šipka nahoru/dolů ho ukáže,
+     * šipka vlevo/vpravo přetočí o 10 s, tlačítka přehrávání fungují vždy.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isTv && ::playerView.isInitialized) {
+            val p = player
+            if (p != null && playerView.dispatchMediaKeyEvent(event)) return true
+            if (!playerView.isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        p?.seekBack()
+                        flash("⏪ −10 s")
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        p?.seekForward()
+                        flash("⏩ +10 s")
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        playerView.showController()
+                        syncTopBar.run()
+                        return true
+                    }
+                }
+            }
+            if (!playerView.isControllerFullyVisible && event.action == KeyEvent.ACTION_UP &&
+                event.keyCode in setOf(
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                )
+            ) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!isTv && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             audio.adjustStreamVolume(
