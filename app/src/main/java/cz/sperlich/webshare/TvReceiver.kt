@@ -381,6 +381,14 @@ object TvDiscovery {
         ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).edit().putString("tv_ip", host.trim()).apply()
     }
 
+    fun saveLast(ctx: Context, t: TvTarget) {
+        ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).edit()
+            .putString("tv_ip", t.host).putString("tv_name", t.name).apply()
+    }
+
+    fun savedName(ctx: Context): String =
+        ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).getString("tv_name", "") ?: ""
+
     fun savedHost(ctx: Context): String =
         ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE).getString("tv_ip", "") ?: ""
 

@@ -20,6 +20,7 @@ Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je uděl
 - přehrávač s FFmpeg: zvuk AC3, E-AC3, DTS, TrueHD hraje vždy; větší vyrovnávací paměť a automatický nový pokus při výpadku
 - **televize**: nainstaluj stejné APK i do Android TV a jednou ho tam otevři – telefon pak posílá videa do TV appky (plný zvuk, MKV), ovládání z telefonu; záložně i Chromecast
 - žebříčky z TMDB (trendy, populární, nejlépe hodnocené, novinky, tipy, pro děti, žánry, vánoční, české pohádky) – klepnutím hledat na Webshare; API klíč se vkládá v appce, není v kódu
+- hlasové ovládání česky: 🎤 hledání, „pusť Pelíšky na televizi“ (najde a pustí nejlepší CZ verzi), „pauza“, „přetoč o 5 minut“, „hlasitěji“…
 - oblíbené soubory, stav VIP
 
 ## Instalace

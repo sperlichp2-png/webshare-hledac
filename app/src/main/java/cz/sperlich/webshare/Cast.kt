@@ -147,6 +147,7 @@ object Cast {
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {
+                appCtx?.let { TvDiscovery.saveLast(it, t) }
                 connected = true
                 buffering = true
                 startPolling()
@@ -223,7 +224,10 @@ object Cast {
         else -> if (audio) "audio/mpeg" else "video/mp4"
     }
 
+    private var appCtx: Context? = null
+
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         if (castContext != null) return
         try {
             val cc = CastContext.getSharedInstance(ctx.applicationContext)
@@ -392,6 +396,20 @@ object Cast {
         } catch (e: Exception) {
             // ignorovat
         }
+    }
+
+    /** Hlasový příkaz pro přehrávání na TV. Vrátí false, když se na TV nic nepřehrává. */
+    fun voice(cmd: VoiceCmd): Boolean {
+        if (!connected) return false
+        when (cmd) {
+            VoiceCmd.Pause -> if (playing) togglePlay()
+            VoiceCmd.Resume -> if (!playing) togglePlay()
+            is VoiceCmd.Seek -> seekBy(cmd.deltaMs)
+            is VoiceCmd.Volume -> repeat(3) { changeVolume(if (cmd.up) 0.05 else -0.05) }
+            VoiceCmd.Stop -> stop()
+            is VoiceCmd.Search -> return false
+        }
+        return true
     }
 
     fun stop() {

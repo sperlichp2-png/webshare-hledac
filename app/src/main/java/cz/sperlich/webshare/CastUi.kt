@@ -213,7 +213,7 @@ fun CastMiniBar() {
 
 /** Ovladač přehrávání na televizi. */
 @Composable
-fun CastRemoteSheet() {
+fun CastRemoteSheet(onVoice: () -> Unit) {
     if (!Cast.showRemote) return
     val cs = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -275,6 +275,14 @@ fun CastRemoteSheet() {
                 FilledTonalButton(onClick = { Cast.changeVolume(-0.05) }) { Text("🔉 Tišeji") }
                 FilledTonalButton(onClick = { Cast.changeVolume(0.05) }) { Text("🔊 Hlasitěji") }
             }
+            FilledTonalButton(onClick = onVoice, modifier = Modifier.fillMaxWidth()) {
+                Text("🎤  Ovládat hlasem")
+            }
+            Text(
+                "Řekni třeba: „pauza“, „pokračuj“, „přetoč o 5 minut“, „zpět o 30 sekund“, " +
+                    "„hlasitěji“, „konec“ nebo „pusť Pelíšky na televizi“.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
             OutlinedButton(onClick = { Cast.stop() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ukončit přehrávání na televizi")
             }

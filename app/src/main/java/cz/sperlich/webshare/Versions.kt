@@ -166,7 +166,23 @@ data class Version(val item: Item, val info: FileInfo?) {
     }.orEmpty()
 }
 
-data class VersionsRequest(val title: String, val items: List<Item>?, val query: String?, val series: Boolean)
+/** autoPlay: "tv" / "phone" = po načtení rovnou pustit nejlepší verzi (hlasový příkaz „pusť … na televizi“). */
+data class VersionsRequest(
+    val title: String,
+    val items: List<Item>?,
+    val query: String?,
+    val series: Boolean,
+    val autoPlay: String? = null,
+)
+
+private val versionOrder = compareBy<Version>(
+    { LANG_GROUPS.indexOf(it.group) },
+    { it.item.episode?.first ?: 0 },
+    { it.item.episode?.second ?: 0 },
+    { if (Cast.connected && !Cast.onTvApp && it.tvAudio == false) 1 else 0 },
+    { QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 9 else r } },
+    { -it.item.f.size },
+)
 
 @Composable
 fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) -> Unit, onClose: () -> Unit) {
@@ -235,7 +251,16 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 if (tv) {
                     val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
                     val media = CastMedia(link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident)
-                    if (!Cast.playOnConnected(media)) castMedia = media
+                    if (!Cast.playOnConnected(media)) {
+                        // Zkusit naposledy použitou televizi s Webshare hledačem, jinak nabídnout výběr.
+                        val host = TvDiscovery.savedHost(ctx)
+                        val name = if (host.isNotEmpty()) withContext(Dispatchers.IO) { TvDiscovery.probe(host) } else null
+                        if (name != null) {
+                            Cast.playOnTvApp(TvTarget(TvDiscovery.savedName(ctx).ifEmpty { name }, host, TvReceiverService.PORT), media)
+                        } else {
+                            castMedia = media
+                        }
+                    }
                 } else {
                     ctx.startActivity(
                         Intent(ctx, PlayerActivity::class.java)
@@ -252,6 +277,18 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 busyIdent = null
             }
         }
+    }
+
+    // 3) Hlasový příkaz „pusť …“: po zjištění údajů rovnou pustit nejlepší verzi.
+    var autoDone by remember { mutableStateOf(false) }
+    LaunchedEffect(list, done) {
+        val l = list ?: return@LaunchedEffect
+        if (req.autoPlay == null || autoDone || l.isEmpty()) return@LaunchedEffect
+        if (done < minOf(l.size, 60)) return@LaunchedEffect
+        autoDone = true
+        val best = l.map { Version(it, vm.infoCache[it.f.ident]) }.sortedWith(versionOrder).first()
+        Toast.makeText(ctx, "Pouštím: ${best.item.title} · ${best.group} · ${best.quality}", Toast.LENGTH_SHORT).show()
+        act(best.item, req.autoPlay == "tv")
     }
 
     ModalBottomSheet(
@@ -288,16 +325,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                         )
                     }
                     val versions = list.map { Version(it, vm.infoCache[it.f.ident]) }
-                    val sorted = versions.sortedWith(
-                        compareBy<Version>(
-                            { LANG_GROUPS.indexOf(it.group) },
-                            { it.item.episode?.first ?: 0 },
-                            { it.item.episode?.second ?: 0 },
-                            { if (Cast.connected && !Cast.onTvApp && it.tvAudio == false) 1 else 0 },
-                            { QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 9 else r } },
-                            { -it.item.f.size },
-                        )
-                    )
+                    val sorted = versions.sortedWith(versionOrder)
                     val maxH = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
                     LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         var lastGroup = ""

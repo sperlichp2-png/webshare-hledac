@@ -141,6 +141,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -205,12 +206,36 @@ fun App(vm: MainViewModel) {
     var detail by remember { mutableStateOf<Item?>(null) }
     var chartDetail by remember { mutableStateOf<TmdbItem?>(null) }
     var versions by remember { mutableStateOf<VersionsRequest?>(null) }
+    val ctx = LocalContext.current
+    fun handleVoice(text: String) {
+        when (val cmd = Voice.parse(text)) {
+            null -> Unit
+            is VoiceCmd.Search -> {
+                if (cmd.play) {
+                    val target = when (cmd.tv) {
+                        true -> "tv"
+                        false -> "phone"
+                        null -> if (Cast.connected) "tv" else "phone"
+                    }
+                    detail = null
+                    versions = VersionsRequest(cmd.query, null, cmd.query, series = false, autoPlay = target)
+                } else {
+                    vm.tab = 0
+                    vm.search(cmd.query)
+                }
+            }
+            else -> if (!Cast.voice(cmd)) {
+                Toast.makeText(ctx, "Hlasové ovládání přehrávání funguje, když něco hraje na televizi.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val voice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
     LaunchedEffect(Unit) { vm.refreshUser() }
     BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
     val content: @Composable () -> Unit = {
         when (vm.tab) {
-            0 -> SearchScreen(vm, onOpen = { detail = it }) { g ->
+            0 -> SearchScreen(vm, onVoice = voice, onOpen = { detail = it }) { g ->
                 versions = VersionsRequest(
                     g.title + (g.year?.let { " ($it)" } ?: "") +
                         (g.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""),
@@ -271,9 +296,8 @@ fun App(vm: MainViewModel) {
     chartDetail?.let { ChartDetailSheet(vm, it, onFind = { r -> versions = r }) { chartDetail = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it) { detail = null } }
-    CastRemoteSheet()
+    CastRemoteSheet(onVoice = voice)
     val castMsg = Cast.message
-    val ctx = LocalContext.current
     LaunchedEffect(castMsg) {
         if (castMsg != null && !Cast.showRemote) Toast.makeText(ctx, castMsg, Toast.LENGTH_LONG).show()
     }
@@ -354,16 +378,16 @@ fun LoginScreen(vm: MainViewModel) {
 
 // ======================= hledání =======================
 @Composable
-fun SearchScreen(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
+fun SearchScreen(vm: MainViewModel, onVoice: () -> Unit, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
     BackHandler(enabled = vm.searchedQuery.isNotEmpty()) { vm.clearSearch() }
     Column(Modifier.fillMaxSize()) {
-        SearchHeader(vm)
+        SearchHeader(vm, onVoice)
         if (vm.searchedQuery.isEmpty()) HistoryList(vm) else Results(vm, onOpen, onOpenGroup)
     }
 }
 
 @Composable
-fun SearchHeader(vm: MainViewModel) {
+fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit) {
     val focus = LocalFocusManager.current
     val cs = MaterialTheme.colorScheme
     val requester = remember { FocusRequester() }
@@ -389,6 +413,8 @@ fun SearchHeader(vm: MainViewModel) {
             trailingIcon = {
                 if (vm.query.isNotEmpty()) {
                     IconButton(onClick = { vm.clearSearch() }) { Icon(Icons.Filled.Clear, "Smazat") }
+                } else {
+                    IconButton(onClick = onVoice) { Text("🎤", fontSize = 20.sp) }
                 }
             },
             singleLine = true,
