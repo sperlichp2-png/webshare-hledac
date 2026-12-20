@@ -18,7 +18,7 @@
 
     <application
         android:allowBackup="false"
-        android:banner="@drawable/tv_banner"
+        android:banner="@drawable/tv_banner_img"
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"

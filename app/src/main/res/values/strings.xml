@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Webshare hledač</string>
+    <string name="app_name">PvS Cinema</string>
     <string name="sc_search">Hledat</string>
     <string name="sc_fav">Oblíbené</string>
 </resources>

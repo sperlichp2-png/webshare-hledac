@@ -82,7 +82,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                 TvDiscovery.targets.forEach { t ->
                     ListItem(
                         headlineContent = { Text(t.name, fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text("Webshare hledač v TV · plný zvuk ✔ (doporučeno)") },
+                        supportingContent = { Text("PvS Cinema v TV · plný zvuk ✔ (doporučeno)") },
                         leadingContent = { Text("📺", fontSize = 26.sp) },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                         modifier = Modifier.padding(vertical = 3.dp).clip(MaterialTheme.shapes.medium).clickable {
@@ -95,14 +95,14 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Hledám Webshare hledač v televizi…", style = MaterialTheme.typography.bodyMedium)
+                        Text("Hledám PvS Cinema v televizi…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 if (Cast.devices.isEmpty() && TvDiscovery.targets.isEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Televize musí být zapnutá a ve stejné Wi-Fi jako telefon.\n\n" +
-                            "Nejlépe funguje Webshare hledač nainstalovaný i v televizi (Android TV): " +
+                            "Nejlépe funguje PvS Cinema nainstalovaný i v televizi (Android TV): " +
                             "přehraje zvuk AC3/DTS i MKV. Stačí ho tam jednou otevřít.\n" +
                             "Jinak appka najde i TV s Chromecastem, ale tam bývá bez zvuku.",
                         style = MaterialTheme.typography.bodySmall,
@@ -119,7 +119,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                     Cast.devices.forEach { route ->
                         ListItem(
                             headlineContent = { Text(route.name, fontWeight = FontWeight.SemiBold) },
-                            supportingContent = { Text("Chromecast · když v TV běží Webshare hledač, převezme video on") },
+                            supportingContent = { Text("Chromecast · když v TV běží PvS Cinema, převezme video on") },
                             leadingContent = { Text("📺", fontSize = 26.sp) },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                             modifier = Modifier.padding(vertical = 3.dp).clip(MaterialTheme.shapes.medium).clickable {
@@ -162,7 +162,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                                     Cast.playOnTvApp(TvTarget(name, host, TvReceiverService.PORT), media)
                                     onDismiss()
                                 } else {
-                                    err = "Na téhle adrese Webshare hledač neodpovídá. Je v TV otevřený?"
+                                    err = "Na téhle adrese PvS Cinema neodpovídá. Je v TV otevřený?"
                                 }
                             }
                         },
@@ -300,7 +300,7 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
 }
 
 
-/** Napíše text v telefonu a pošle ho do Webshare hledače v televizi (tam se rovnou vyhledá). */
+/** Napíše text v telefonu a pošle ho do PvS Cinema v televizi (tam se rovnou vyhledá). */
 @Composable
 fun SendTextDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -320,7 +320,7 @@ fun SendTextDialog(onDismiss: () -> Unit) {
                 android.widget.Toast.makeText(ctx, "Posláno do televize ${t?.name ?: ""}", android.widget.Toast.LENGTH_SHORT).show()
                 onDismiss()
             } else {
-                err = if (t == null) "Televizi s Webshare hledačem jsem v síti nenašel." else "Televize neodpověděla."
+                err = if (t == null) "Televizi s PvS Cinema jsem v síti nenašel." else "Televize neodpověděla."
             }
         }
     }
@@ -330,7 +330,7 @@ fun SendTextDialog(onDismiss: () -> Unit) {
         text = {
             Column {
                 Text(
-                    "Text se v televizi rovnou vyhledá ve Webshare hledači.",
+                    "Text se v televizi rovnou vyhledá ve PvS Cinema.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -353,7 +353,7 @@ fun SendTextDialog(onDismiss: () -> Unit) {
 
 /** Pošle přihlášení k Webshare, klíč TMDB a vzhled do televize. */
 suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): String {
-    val t = TvLink.target(ctx) ?: return "Televizi s Webshare hledačem jsem v síti nenašel. Je zapnutá?"
+    val t = TvLink.target(ctx) ?: return "Televizi s PvS Cinema jsem v síti nenašel. Je zapnutá?"
     val body = org.json.JSONObject()
         .put("wsToken", vm.store.token)
         .put("wsUser", vm.store.username)

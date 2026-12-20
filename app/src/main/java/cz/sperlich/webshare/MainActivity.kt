@@ -264,9 +264,8 @@ fun App(vm: MainViewModel) {
             NavigationRail(
                 header = {
                     Image(
-                        painterResource(R.drawable.ic_launcher_foreground), null,
-                        Modifier.padding(vertical = 8.dp).size(48.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                        painterResource(R.drawable.logo), null,
+                        Modifier.padding(vertical = 8.dp).size(52.dp).clip(RoundedCornerShape(12.dp)),
                     )
                 }
             ) {
@@ -341,11 +340,11 @@ fun LoginScreen(vm: MainViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Image(
-                painterResource(R.drawable.ic_launcher_foreground), null,
-                Modifier.size(104.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(cs.primary),
+                painterResource(R.drawable.logo), null,
+                Modifier.size(132.dp).shadow(10.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)),
             )
             Spacer(Modifier.height(16.dp))
-            Text("Webshare hledač", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("PvS Cinema", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Filmy, seriály a hudba z Webshare.cz", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(28.dp))
             Card(
@@ -834,7 +833,7 @@ fun AccountScreen(vm: MainViewModel) {
                         Toast.makeText(
                             ctx,
                             if (ok) "Televize ${t?.name ?: ""} stahuje novou verzi – potvrď na ní ovladačem Instalovat."
-                            else if (t == null) "Televizi s Webshare hledačem jsem v síti nenašel."
+                            else if (t == null) "Televizi s PvS Cinema jsem v síti nenašel."
                             else "Televize neodpověděla.",
                             Toast.LENGTH_LONG,
                         ).show()
@@ -854,7 +853,7 @@ fun AccountScreen(vm: MainViewModel) {
         ) { Text("Odhlásit") }
 
         Text(
-            "Webshare hledač ${BuildConfig.VERSION_NAME}\n" +
+            "PvS Cinema ${BuildConfig.VERSION_NAME}\n" +
                 "Tip: v přehrávači táhni prstem nahoru a dolů vlevo pro jas, vpravo pro hlasitost. " +
                 "Když video nemá zvuk (DTS), vyber jinou stopu v „Zvuk“, nebo použij „Jiný přehrávač“.",
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
@@ -939,7 +938,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                         val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                         val req = DownloadManager.Request(Uri.parse(link))
                             .setTitle(item.f.name)
-                            .setDescription("Webshare hledač")
+                            .setDescription("PvS Cinema")
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName(item.f.name))
                         dm.enqueue(req)

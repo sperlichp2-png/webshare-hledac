@@ -61,7 +61,7 @@ import java.net.Socket
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
-/** Televize, na které běží Webshare hledač jako přijímač. */
+/** Televize, na které běží PvS Cinema jako přijímač. */
 data class TvTarget(val name: String, val host: String, val port: Int)
 
 /** Spojení mezi malým serverem a právě otevřeným přehrávačem (stejný proces). */
@@ -132,7 +132,7 @@ class TvReceiverService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("tv", "Přijímač z telefonu", NotificationManager.IMPORTANCE_MIN))
         val n = Notification.Builder(this, "tv")
-            .setContentTitle("Webshare hledač")
+            .setContentTitle("PvS Cinema")
             .setContentText("Čeká na video z telefonu")
             .setSmallIcon(R.drawable.ic_sc_search)
             .build()
@@ -364,10 +364,10 @@ private fun TvScreen(name: String, ips: List<String>) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Image(
-                painterResource(R.drawable.ic_launcher_foreground), null,
-                Modifier.size(140.dp).clip(CircleShape).background(cs.primary),
+                painterResource(R.drawable.logo), null,
+                Modifier.size(160.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(32.dp)),
             )
-            Text("Webshare hledač", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
+            Text("PvS Cinema", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cs.onBackground)
             Text("verze ${BuildConfig.VERSION_NAME}", fontSize = 18.sp, color = cs.onSurfaceVariant)
             Text("✅ Televize je připravená", fontSize = 26.sp, color = cs.primary, fontWeight = FontWeight.SemiBold)
             if (ips.isNotEmpty()) {
@@ -387,7 +387,7 @@ private fun TvScreen(name: String, ips: List<String>) {
     }
 }
 
-/** Hledání televizí s Webshare hledačem v místní síti (na telefonu). */
+/** Hledání televizí s PvS Cinema v místní síti (na telefonu). */
 object TvDiscovery {
     val targets = mutableStateListOf<TvTarget>()
     var scanning by androidx.compose.runtime.mutableStateOf(false)
@@ -397,7 +397,7 @@ object TvDiscovery {
         .readTimeout(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         .build()
 
-    /** Zeptá se adresy, jestli na ní běží Webshare hledač v TV. Vrátí jeho jméno, nebo null. */
+    /** Zeptá se adresy, jestli na ní běží PvS Cinema v TV. Vrátí jeho jméno, nebo null. */
     fun probe(host: String, port: Int = TvReceiverService.PORT): String? = try {
         val req = okhttp3.Request.Builder().url("http://$host:$port/info").build()
         probeHttp.newCall(req).execute().use { r ->
@@ -543,7 +543,7 @@ object TvDiscovery {
 }
 
 
-/** Spojení telefon → televize: najde TV s Webshare hledačem a pošle jí text nebo nastavení. */
+/** Spojení telefon → televize: najde TV s PvS Cinema a pošle jí text nebo nastavení. */
 object TvLink {
     private val http = okhttp3.OkHttpClient.Builder()
         .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)

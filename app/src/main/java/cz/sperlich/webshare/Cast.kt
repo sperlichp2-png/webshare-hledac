@@ -70,7 +70,7 @@ data class CastMedia(
 
 /**
  * Přehrávání na televizi a ovládání z telefonu. Dvě cesty:
- *  - Webshare hledač nainstalovaný v televizi (doporučeno: vlastní přehrávač s FFmpeg – zvuk AC3/DTS, MKV),
+ *  - PvS Cinema nainstalovaný v televizi (doporučeno: vlastní přehrávač s FFmpeg – zvuk AC3/DTS, MKV),
  *  - Google Cast / Chromecast (výchozí přehrávač Google – omezené kodeky).
  */
 object Cast {
@@ -124,7 +124,7 @@ object Cast {
         scope.launch { tvCall("/cmd", JSONObject().put("cmd", cmd).put("value", value ?: 0)) }
     }
 
-    /** Pustí video ve Webshare hledači na televizi. */
+    /** Pustí video ve PvS Cinema na televizi. */
     fun playOnTvApp(t: TvTarget, m: CastMedia) {
         // Případné vysílání přes Chromecast ukončit.
         if (client != null) {
@@ -155,7 +155,7 @@ object Cast {
             } else {
                 tv = null
                 connected = false
-                message = "Televize neodpovídá. Je zapnutá a je na ní nainstalovaný Webshare hledač?"
+                message = "Televize neodpovídá. Je zapnutá a je na ní nainstalovaný PvS Cinema?"
             }
         }
     }
@@ -269,7 +269,7 @@ object Cast {
 
     // ---------- přehrání ----------
     fun play(route: MediaRouter.RouteInfo?, media: CastMedia) {
-        // Když v téhle televizi běží Webshare hledač, převezme video on (umí zvuk AC3/DTS i MKV).
+        // Když v téhle televizi běží PvS Cinema, převezme video on (umí zvuk AC3/DTS i MKV).
         val ip = route?.let {
             try {
                 CastDevice.getFromBundle(it.extras)?.inetAddress?.hostAddress
@@ -287,8 +287,8 @@ object Cast {
                     playOnTvApp(TvTarget(route.name, ip, TvReceiverService.PORT), media)
                 } else {
                     playChromecast(route, media)
-                    message = "Webshare hledač v televizi neběží, video jde přes Chromecast a zvuk AC3/DTS nepůjde. " +
-                        "Otevři Webshare hledač v televizi a pusť video znovu."
+                    message = "PvS Cinema v televizi neběží, video jde přes Chromecast a zvuk AC3/DTS nepůjde. " +
+                        "Otevři PvS Cinema v televizi a pusť video znovu."
                 }
             }
             return
@@ -327,7 +327,7 @@ object Cast {
         pending = null
         val meta = MediaMetadata(if (m.isAudio) MediaMetadata.MEDIA_TYPE_MUSIC_TRACK else MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, m.title)
-            putString(MediaMetadata.KEY_SUBTITLE, "Webshare hledač")
+            putString(MediaMetadata.KEY_SUBTITLE, "PvS Cinema")
             if (m.img.isNotEmpty()) addImage(WebImage(Uri.parse(m.img)))
         }
         val info = MediaInfo.Builder(m.url)
@@ -462,7 +462,7 @@ object Cast {
         client?.unregisterCallback(clientCallback)
         client?.removeProgressListener(progress)
         client = null
-        if (tv != null) return // právě se přepnulo na Webshare hledač v televizi
+        if (tv != null) return // právě se přepnulo na PvS Cinema v televizi
         connected = false
         connecting = false
         playing = false

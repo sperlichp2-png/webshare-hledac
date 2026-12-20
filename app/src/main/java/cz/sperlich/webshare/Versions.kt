@@ -252,7 +252,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
                     val media = CastMedia(link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident)
                     if (!Cast.playOnConnected(media)) {
-                        // Zkusit naposledy použitou televizi s Webshare hledačem, jinak nabídnout výběr.
+                        // Zkusit naposledy použitou televizi s PvS Cinema, jinak nabídnout výběr.
                         val host = TvDiscovery.savedHost(ctx)
                         val name = if (host.isNotEmpty()) withContext(Dispatchers.IO) { TvDiscovery.probe(host) } else null
                         if (name != null) {

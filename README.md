@@ -1,4 +1,4 @@
-# Webshare hledač
+# PvS Cinema
 
 Android aplikace pro hledání a přehrávání souborů z Webshare.cz. Je udělaná pro telefon a přehlednější než web.
 
@@ -29,6 +29,6 @@ Od verze 1.12.0 se appka aktualizuje sama: při spuštění zkontroluje GitHub a
 
 ## Instalace
 APK se sestaví automaticky po každé změně (GitHub Actions).
-Stáhni `WebshareHledac-X.Y.Z.apk` z poslední verze v sekci **Releases** (číslo v názvu = verze appky, najdeš ji i v Účtu a na obrazovce v TV) a nainstaluj ji.
+Stáhni `PvSCinema-X.Y.Z.apk` z poslední verze v sekci **Releases** (číslo v názvu = verze appky, najdeš ji i v Účtu a na obrazovce v TV) a nainstaluj ji.
 Novější verze jde nainstalovat přes starší, protože APK se pokaždé podepisuje stejným klíčem `app/stabilni.keystore`.
 Klíč je veřejně v repozitáři, takže slouží jen pro tuhle osobní aplikaci.
