@@ -23,6 +23,8 @@ data class WsFile(
     val positive: Int = 0,
     val negative: Int = 0,
     val password: Boolean = false,
+    /** Uložené do oblíbených ze sekce pro dospělé. */
+    val adult: Boolean = false,
 )
 
 data class AudioTrack(val format: String, val channels: Int, val lang: String)

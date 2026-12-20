@@ -387,9 +387,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun isFavorite(ident: String) = favorites.any { it.ident == ident }
 
+    fun isAdultFavorite(f: WsFile) = f.adult || NameParser.looksAdult(f.name)
+
     fun toggleFavorite(f: WsFile) {
         val i = favorites.indexOfFirst { it.ident == f.ident }
-        if (i >= 0) favorites.removeAt(i) else favorites.add(0, f)
+        if (i >= 0) favorites.removeAt(i)
+        else favorites.add(0, f.copy(adult = f.adult || cat == Cat.EROTIKA || NameParser.looksAdult(f.name)))
         store.saveFavorites(favorites.toList())
     }
 }

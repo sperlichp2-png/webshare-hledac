@@ -115,6 +115,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -660,12 +661,12 @@ fun HistoryList(vm: MainViewModel) {
 // ======================= oblíbené =======================
 @Composable
 fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
-    if (vm.favorites.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState("❤️", "Zatím žádné oblíbené", "V detailu souboru klepni na „Do oblíbených“.")
-        }
-        return
-    }
+    // Dvě složky: běžné oblíbené a 🔞 pro dospělé (jen když je obsah 18+ povolený).
+    var folder by rememberSaveable { mutableIntStateOf(0) }
+    val normal = vm.favorites.filter { !vm.isAdultFavorite(it) }
+    val adult = if (vm.showAdult) vm.favorites.filter { vm.isAdultFavorite(it) } else emptyList()
+    if (!vm.showAdult) folder = 0
+    val list = if (folder == 1) adult else normal
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 340.dp),
         modifier = Modifier.fillMaxSize(),
@@ -674,12 +675,35 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Text(
-                "Oblíbené", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Oblíbené", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+                if (vm.showAdult) {
+                    val folders = listOf("❤️  Oblíbené (${normal.size})", "🔞  Pro dospělé (${adult.size})")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        folders.forEachIndexed { i, label ->
+                            SegmentedButton(
+                                selected = folder == i,
+                                onClick = { folder = i },
+                                shape = SegmentedButtonDefaults.itemShape(index = i, count = folders.size),
+                            ) { Text(label, maxLines = 1) }
+                        }
+                    }
+                }
+            }
         }
-        items(vm.favorites, key = { it.ident }) { f ->
+        if (list.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                if (folder == 1) {
+                    EmptyState("🔞", "Složka je prázdná", "Sem se samy řadí oblíbené z kategorie Erotika.")
+                } else {
+                    EmptyState("❤️", "Zatím žádné oblíbené", "V detailu souboru klepni na „Do oblíbených“.")
+                }
+            }
+        }
+        items(list, key = { it.ident }) { f ->
             val item = remember(f.ident) { Item.of(f) }
             ResultCard(item, fav = false, modifier = Modifier.animateItem()) { onOpen(item) }
         }

@@ -104,6 +104,7 @@ class Storage(ctx: Context) {
                 positive = o.optInt("pos"),
                 negative = o.optInt("neg"),
                 password = o.optBoolean("pw"),
+                adult = o.optBoolean("adult"),
             )
         }.filter { it.ident.isNotEmpty() }
     }
@@ -115,6 +116,7 @@ class Storage(ctx: Context) {
                 JSONObject()
                     .put("ident", f.ident).put("name", f.name).put("type", f.type).put("size", f.size)
                     .put("img", f.img).put("pos", f.positive).put("neg", f.negative).put("pw", f.password)
+                    .put("adult", f.adult)
             )
         }
         prefs.edit().putString("oblibene", arr.toString()).apply()
