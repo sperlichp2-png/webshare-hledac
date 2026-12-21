@@ -92,6 +92,11 @@ object Access {
     /** Počet čekajících žádostí (jen pro správce s klíčem). */
     var pendingCount by mutableStateOf(0)
 
+    /** Adresu serveru si pamatuje i na pozadí (kontrola žádostí běží bez spuštěné appky). */
+    fun loadServer(ctx: Context) {
+        if (server.isEmpty()) server = prefs(ctx).getString("server", "") ?: ""
+    }
+
     private val JSON_T = "application/json; charset=utf-8".toMediaType()
 
     private suspend fun call(method: String, path: String, body: JSONObject? = null, key: String = ""): JSONObject? =
@@ -198,6 +203,7 @@ object Access {
             for (i in 0 until owners.length()) if (owners.optString(i).equals(h, ignoreCase = true)) found = "správce"
         }
         server = result.optString("server", "").trim().trimEnd('/')
+        prefs(ctx).edit().putString("server", server).apply()
         if (found == null && enabled && server.isNotEmpty()) {
             val st = call("GET", "/stav?code=$code")
             requestStatus = st?.optString("status", "none") ?: "none"
@@ -208,7 +214,10 @@ object Access {
             prefs(ctx).edit().putLong("ok", System.currentTimeMillis()).apply()
             state = State.ALLOWED
             val key = Storage(ctx).adminKey
-            if (key.isNotEmpty() && server.isNotEmpty()) adminList(key)
+            if (key.isNotEmpty() && server.isNotEmpty()) {
+                adminList(key)
+                AccessWatcher.schedule(ctx)
+            }
         } else {
             prefs(ctx).edit().remove("ok").apply()
             state = State.DENIED
@@ -373,6 +382,9 @@ fun AdminRequests() {
     val scope = rememberCoroutineScope()
     val st = remember { Storage(ctx) }
     var key by remember { mutableStateOf(st.adminKey) }
+    val notifPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { }
     var keyField by remember { mutableStateOf("") }
     var items by remember { mutableStateOf<List<Access.Req>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -388,6 +400,9 @@ fun AdminRequests() {
         }
     }
     LaunchedEffect(key) { load() }
+    LaunchedEffect(Unit) {
+        if (key.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 33) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     fun decide(code: String, status: String) {
         scope.launch {
@@ -411,13 +426,19 @@ fun AdminRequests() {
             )
             Button(enabled = keyField.isNotEmpty(), onClick = {
                 st.adminKey = keyField; key = keyField; keyField = ""
+                AccessWatcher.schedule(ctx)
+                if (android.os.Build.VERSION.SDK_INT >= 33) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }) { Text("Uložit klíč") }
+            Text(
+                "Po uložení klíče ti appka bude oznamovat nové žádosti (kontroluje zhruba co 15 minut).",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
             return@Column
         }
         error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), enabled = !busy, onClick = { load() }) { Text(if (busy) "Načítám…" else "🔄 Obnovit") }
-            TextButton(onClick = { st.adminKey = ""; key = ""; items = null }) { Text("Odhlásit klíč") }
+            TextButton(onClick = { st.adminKey = ""; key = ""; items = null; AccessWatcher.cancel(ctx) }) { Text("Odhlásit klíč") }
         }
         val list = items ?: emptyList()
         if (items != null && list.isEmpty()) {
