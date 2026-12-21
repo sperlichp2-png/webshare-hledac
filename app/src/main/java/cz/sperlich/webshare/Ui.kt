@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -347,7 +348,17 @@ fun DropChip(
 /** Výrazný rámeček kolem prvku, na kterém je výběr dálkového ovladače (TV). */
 fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
-    val color = MaterialTheme.colorScheme.primary
+    val cs = MaterialTheme.colorScheme
+    // Kontrastní rámeček (světlý v tmavém motivu, tmavý ve světlém) je vidět i na vybrané dlaždici
+    // s barevným pozadím; zvýrazněný prvek se navíc mírně zvětší.
     this.onFocusChanged { focused = it.hasFocus }
-        .then(if (focused) Modifier.border(3.dp, color, shape) else Modifier)
+        .graphicsLayer {
+            val sc = if (focused) 1.04f else 1f
+            scaleX = sc
+            scaleY = sc
+        }
+        .then(
+            if (focused) Modifier.border(3.dp, cs.inverseSurface, shape).padding(1.5.dp).border(2.dp, cs.primary, shape)
+            else Modifier
+        )
 }

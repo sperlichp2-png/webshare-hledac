@@ -416,7 +416,7 @@ fun AdminRequests() {
         }
         error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !busy, onClick = { load() }) { Text(if (busy) "Načítám…" else "🔄 Obnovit") }
+            OutlinedButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), enabled = !busy, onClick = { load() }) { Text(if (busy) "Načítám…" else "🔄 Obnovit") }
             TextButton(onClick = { st.adminKey = ""; key = ""; items = null }) { Text("Odhlásit klíč") }
         }
         val list = items ?: emptyList()
@@ -444,10 +444,10 @@ fun AdminRequests() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (r.status != "approved") Button(onClick = { decide(r.code, "approved") }) { Text("Schválit") }
-                        if (r.status == "pending") OutlinedButton(onClick = { decide(r.code, "denied") }) { Text("Zamítnout") }
-                        if (r.status == "approved") OutlinedButton(onClick = { decide(r.code, "denied") }) { Text("Odebrat přístup") }
-                        if (r.status != "pending") TextButton(onClick = { decide(r.code, "delete") }) { Text("Smazat") }
+                        if (r.status != "approved") Button(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = { decide(r.code, "approved") }) { Text("Schválit") }
+                        if (r.status == "pending") OutlinedButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = { decide(r.code, "denied") }) { Text("Zamítnout") }
+                        if (r.status == "approved") OutlinedButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = { decide(r.code, "denied") }) { Text("Odebrat přístup") }
+                        if (r.status != "pending") TextButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = { decide(r.code, "delete") }) { Text("Smazat") }
                     }
                 }
             }

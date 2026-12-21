@@ -1003,6 +1003,7 @@ fun AccountScreen(vm: MainViewModel) {
                     selected = vm.themeMode == i,
                     onClick = { vm.setTheme(i) },
                     shape = SegmentedButtonDefaults.itemShape(index = i, count = modes.size),
+                    modifier = Modifier.focusRing(RoundedCornerShape(12.dp)),
                 ) { Text(label, maxLines = 1) }
             }
         }
@@ -1024,7 +1025,7 @@ fun AccountScreen(vm: MainViewModel) {
             else "Zakázáno: kategorie Erotika je skrytá a soubory pro dospělé se ve výsledcích nezobrazují",
             vm.showAdult,
         ) { vm.setAdultVisible(it) }
-        OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth()) { Text("Smazat historii hledání") }
+        OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Smazat historii hledání") }
 
         HorizontalDivider()
         SectionTitle("Žebříčky (TMDB)")
@@ -1034,7 +1035,7 @@ fun AccountScreen(vm: MainViewModel) {
             style = MaterialTheme.typography.bodyMedium,
         )
         if (vm.tmdbKey.isNotBlank()) {
-            OutlinedButton(onClick = { vm.saveTmdbKey("") }, modifier = Modifier.fillMaxWidth()) { Text("Změnit nebo odebrat klíč") }
+            OutlinedButton(onClick = { vm.saveTmdbKey("") }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Změnit nebo odebrat klíč") }
         }
 
         HorizontalDivider()
@@ -1055,7 +1056,7 @@ fun AccountScreen(vm: MainViewModel) {
                 if (saved.isNotEmpty()) "Naposledy použitá: $saved" else "Zatím žádná. Appka televizi najde sama v domácí síti.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) {
                 Text("⌨️ Napsat text do televize")
             }
             FilledTonalButton(
@@ -1068,7 +1069,7 @@ fun AccountScreen(vm: MainViewModel) {
                         Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
             ) { Text(if (syncing) "Posílám…" else "🔄 Poslat nastavení do televize") }
             Text(
                 "Pošle přihlášení k Webshare, klíč pro žebříčky, vzhled a nastavení titulků – v televizi pak nic nevyplňuješ.",
@@ -1088,7 +1089,7 @@ fun AccountScreen(vm: MainViewModel) {
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = cs.primary,
                 )
             }
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("kód", code))
                 Toast.makeText(ctx, "Kód $code zkopírován", Toast.LENGTH_SHORT).show()
@@ -1117,7 +1118,7 @@ fun AccountScreen(vm: MainViewModel) {
                     else Toast.makeText(ctx, "Máš nejnovější verzi ${BuildConfig.VERSION_NAME} ✔", Toast.LENGTH_SHORT).show()
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
         ) { Text(if (Updater.checking) "Kontroluji…" else if (Updater.downloading) "Stahuji…" else "⬇️ Zkontrolovat a aktualizovat") }
         if (!isTvDevice(ctx)) {
             var tvUpdating by remember { mutableStateOf(false) }
@@ -1138,17 +1139,17 @@ fun AccountScreen(vm: MainViewModel) {
                         ).show()
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
             ) { Text(if (tvUpdating) "Posílám…" else "📺 Aktualizovat i televizi") }
         }
 
         HorizontalDivider()
         SectionTitle("Účet")
-        FilledTonalButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth()) { Text("Obnovit stav účtu") }
+        FilledTonalButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Obnovit stav účtu") }
         Button(
             onClick = { vm.logout() },
             colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
         ) { Text("Odhlásit") }
 
         Text(
@@ -1163,7 +1164,7 @@ fun AccountScreen(vm: MainViewModel) {
 @Composable
 fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).focusRing(MaterialTheme.shapes.small).clickable { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
