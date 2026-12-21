@@ -31,7 +31,11 @@ class Tmdb(private val key: String) {
     companion object {
         private const val API = "https://api.themoviedb.org/3/"
         private const val IMG = "https://image.tmdb.org/t/p/"
-        private const val XMAS_KW = "207317"
+        private const val XMAS_KW_FALLBACK = "207317"
+        private val XMAS_TERMS = listOf(
+            "christmas", "christmas eve", "christmas tree", "christmas present", "christmas special",
+            "christmas movie", "santa claus", "advent", "xmas", "holiday season", "vánoce",
+        )
         private const val TTL = 6 * 3600 * 1000L
         private val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -135,6 +139,33 @@ class Tmdb(private val key: String) {
         return items to d.optInt("total_pages", 1).coerceIn(1, 500)
     }
 
+    @Volatile private var xmasKw: String? = null
+
+    /** Všechna vánoční klíčová slova z TMDB (ID se dohledají a uloží do paměti). */
+    private fun xmasKeywords(): String {
+        xmasKw?.let { return it }
+        val ids = LinkedHashSet<Int>()
+        ids.add(XMAS_KW_FALLBACK.toInt())
+        for (term in XMAS_TERMS) {
+            try {
+                val d = get("search/keyword", mapOf("query" to term))
+                val arr = d.optJSONArray("results") ?: continue
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").lowercase()
+                    if (name.contains("christmas") || name.contains("xmas") || name.contains("santa") ||
+                        name.contains("advent") || name.contains("vánoc")
+                    ) ids.add(o.optInt("id"))
+                }
+            } catch (e: TmdbException) {
+                // pokračuji s tím, co mám
+            }
+        }
+        val joined = ids.joinToString("|")
+        xmasKw = joined
+        return joined
+    }
+
     fun chart(kind: String, chart: String, genre: Int, page: Int): Pair<List<TmdbItem>, Int> {
         val m = kind == "movie"
         val today = LocalDate.now().toString()
@@ -156,13 +187,13 @@ class Tmdb(private val key: String) {
                 "sort_by" to "popularity.desc", "with_genres" to genre.toString(), "vote_count.gte" to "20",
             )
             "xmas" -> "discover/$kind" to mapOf(
-                "sort_by" to "popularity.desc", "with_keywords" to XMAS_KW, "vote_count.gte" to if (m) "30" else "5",
+                "sort_by" to "popularity.desc", "with_keywords" to xmasKeywords(), "vote_count.gte" to if (m) "10" else "3",
             )
             "pohadky" -> "discover/movie" to mapOf(
                 "sort_by" to "vote_count.desc", "with_original_language" to "cs", "with_genres" to "10751,14",
             )
             "xmas_cz" -> "discover/movie" to mapOf(
-                "sort_by" to "vote_count.desc", "with_original_language" to "cs", "with_keywords" to XMAS_KW,
+                "sort_by" to "vote_count.desc", "with_origin_country" to "CZ|SK", "with_keywords" to xmasKeywords(),
             )
             else -> "$kind/popular" to emptyMap()
         }
