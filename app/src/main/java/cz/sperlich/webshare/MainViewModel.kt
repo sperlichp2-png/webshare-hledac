@@ -310,7 +310,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var chartEnd by mutableStateOf(false)
         private set
-    private var chartPage = 0
+    var chartPage = 0
+        private set
+    private val availJobs = mutableListOf<kotlinx.coroutines.Job>()
     private var chartGen = 0
 
     /** Počet verzí filmu na Webshare (bez trailerů): -1 = ověřuje se. */
@@ -360,7 +362,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val key = t.type + t.id
             if (chartAvail.containsKey(key)) return@forEach
             chartAvail[key] = -1
-            viewModelScope.launch {
+            availJobs += viewModelScope.launch {
                 availSem.acquire()
                 try {
                     val n = try {
@@ -411,6 +413,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (tmdbKey.isBlank()) return
         if (reset) {
             chartGen++
+            availJobs.forEach { it.cancel() }
+            availJobs.clear()
+            chartAvail.keys.filter { (chartAvail[it] ?: 0) < 0 }.forEach { chartAvail.remove(it) }
             chartItems.clear()
             chartPage = 0
             chartEnd = false

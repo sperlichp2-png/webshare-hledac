@@ -99,7 +99,7 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
     val checking = vm.chartChecking()
     LaunchedEffect(nearEnd, visible.size, checking) {
         // Dotahovat další stránky, když je dole málo dostupných filmů (a dokončila se kontrola).
-        if (checking == 0 && (nearEnd || visible.size < 12)) vm.loadChart(false)
+        if (checking == 0 && (nearEnd || (visible.size < 12 && vm.chartPage < 6))) vm.loadChart(false)
     }
 
     // Záhlaví je součástí mřížky – při posouvání odjede a plakáty mají celý displej.
@@ -188,15 +188,18 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
                     }
                 }
                 if (vm.chart == "genre") {
-                    val current = vm.genres().firstOrNull { it.first == vm.genre }?.second ?: "Vyber"
-                    DropChip("🎭  Žánr: $current", active = true, modifier = Modifier.fillMaxWidth()) { close ->
-                        vm.genres().forEach { (id, name) ->
-                            DropdownMenuItem(
-                                text = { Text(name) },
-                                onClick = {
-                                    close()
-                                    vm.selectGenre(id)
-                                },
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        items(vm.genres().size) { i ->
+                            val (id, name) = vm.genres()[i]
+                            FilterChip(
+                                selected = vm.genre == id,
+                                onClick = { vm.selectGenre(id) },
+                                label = { Text(name) },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.focusRing(RoundedCornerShape(50)),
                             )
                         }
                     }
