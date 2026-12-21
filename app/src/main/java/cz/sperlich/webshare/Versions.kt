@@ -449,7 +449,17 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }
     }
     val list = items
-    val bySeason = list?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
+    // Ze žebříčku může hledání vrátit různé seriály se stejným slovem v názvu („Blue“ → Blue Bloods…):
+    // nejdřív nabídnout výběr seriálu, přesná shoda názvu je první a předvybraná.
+    val qNorm = normTitle(req.query ?: req.title)
+    val titleGroups = list?.groupBy { normTitle(it.title) }?.entries
+        ?.sortedWith(compareBy<Map.Entry<String, List<Item>>> { if (it.key == qNorm) 0 else 1 }.thenByDescending { it.value.size })
+        ?.map { it.key to it.value }.orEmpty()
+    var pickedKey by remember(req) { mutableStateOf<String?>(null) }
+    val chooseTitle = req.query != null && titleGroups.size > 1
+    val activeKey = if (chooseTitle) (pickedKey?.takeIf { k -> titleGroups.any { it.first == k } } ?: titleGroups.first().first) else null
+    val shownItems = if (chooseTitle) titleGroups.first { it.first == activeKey }.second else list
+    val bySeason = shownItems?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
     var season by remember { mutableStateOf<Int?>(null) }
     val current = season?.takeIf { bySeason?.containsKey(it) == true } ?: bySeason?.keys?.firstOrNull()
 
@@ -470,6 +480,21 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                 error != null -> Text(error ?: "", color = cs.error)
                 list.isEmpty() || bySeason == null -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
                 else -> {
+                    if (chooseTitle) {
+                        Text("Které to je?", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            titleGroups.take(12).forEach { (key, files) ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = key == activeKey,
+                                    onClick = { pickedKey = key; season = null },
+                                    label = { Text("${files.first().title} · ${files.size}", maxLines = 1) },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                     // Výběr série
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         bySeason.forEach { (sn, eps) ->
