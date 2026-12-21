@@ -174,17 +174,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var pendingHistory: String? = null
+
     // ---------- hledání ----------
     fun search(q: String = query) {
         val text = q.trim()
         if (text.isEmpty()) return
         query = text
         searchedQuery = text
-        // Hledání v Erotice a hledání pro dospělé se do historie neukládá.
-        if (cat != Cat.EROTIKA && !NameParser.looksAdult(text)) {
-            history.clear()
-            history.addAll(store.addHistory(text))
-        }
+        // Hledání pro dospělé se do historie neukládá: ani v Erotice, ani když je zapnuté 18+ (tam se nedá poznat,
+        // co je pro dospělé), ani když většina nalezených souborů vypadá jako obsah pro dospělé.
+        pendingHistory = if (!showAdult && cat != Cat.EROTIKA && !NameParser.looksAdult(text)) text else null
         restart()
     }
 
@@ -300,6 +300,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val known = items.mapTo(HashSet()) { it.f.ident }
                         items.addAll(res.files.filter { known.add(it.ident) }.map { Item.of(it) })
                         if (res.files.size < PAGE || offset >= res.total) { endReached = true; break }
+                    }
+                    if (pages == 0) {
+                        pendingHistory?.let { h ->
+                            val n = items.size
+                            if (n > 0 && items.count { NameParser.looksAdult(it.f.name) } * 4 < n) {
+                                history.clear()
+                                history.addAll(store.addHistory(h))
+                            }
+                            pendingHistory = null
+                        }
                     }
                     pages += batch
                 } while (!endReached && visible().size - before < 15 && pages < 6)
