@@ -15,6 +15,10 @@ object NameParser {
     private val EP = listOf(
         Regex("[Ss](\\d{1,2})\\s?[._-]?\\s?[Ee](\\d{1,3})"),
         Regex("(?<!\\d)(\\d{1,2})[xX](\\d{2,3})(?!\\d)"),
+        // „Název 1-11“ (série 1, díl 11) – jen na konci názvu nebo před značkou jazyka/kvality, ať se nepletou čísla z názvů filmů.
+        Regex(
+            "(?i)(?<=\\s)(\\d{1,2})\\s?-\\s?(\\d{1,3})(?=\\s*$|\\s+(?:cz|sk|en|eng|cze|dab|dabing|titulky|tit|hd|web|dvdrip|bdrip|webrip|x264|x265|1080p|720p|480p)\\b)"
+        ),
     )
     private val SEASON = Regex(
         "(?i)(\\bs\\d{1,2}\\b|\\bseason\\s?\\d{1,2}\\b|\\b\\d{1,2}\\s?\\.?\\s?(serie|série|rada|řada)\\b|\\bcela serie\\b)"
@@ -93,11 +97,16 @@ object NameParser {
         }
     }
 
-    fun episode(name: String): Pair<Int, Int>? {
+    fun episode(rawName: String): Pair<Int, Int>? {
+        // Bez přípony a s mezerami místo teček (kvůli zápisu „Název 1-11“).
+        val dot = rawName.lastIndexOf('.')
+        val base = if (dot > 0 && rawName.length - dot <= 5) rawName.substring(0, dot) else rawName
+        val name = spaced(base)
         for (rx in EP) {
             val m = rx.find(name) ?: continue
             val s = m.groupValues[1].toIntOrNull() ?: continue
             val e = m.groupValues[2].toIntOrNull() ?: continue
+            if (s !in 0..60 || e < 1) continue
             return s to e
         }
         return null
