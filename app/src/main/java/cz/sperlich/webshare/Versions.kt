@@ -75,6 +75,16 @@ data class TitleGroup(
     val langs get() = NameParser.LANGS.filter { l -> items.any { it.lang == l } }
     val isSeries get() = episode == null && items.any { it.isSeries }
     val seasons get() = items.mapNotNull { seasonOf(it) }.toSet().size
+    /** Např. „3. série“, „1.–3. série“, „série 1, 3“. */
+    val seasonLabel: String get() {
+        val nums = items.mapNotNull { seasonOf(it) }.toSortedSet().toList()
+        return when {
+            nums.isEmpty() -> "seriál"
+            nums.size == 1 -> "${nums[0]}. série"
+            nums.last() - nums.first() == nums.size - 1 -> "${nums.first()}.–${nums.last()}. série"
+            else -> "série " + nums.joinToString(", ")
+        }
+    }
     val episodes get() = items.mapNotNull { i -> i.episode }.toSet().size
     val best get() = items.maxByOrNull { (4 - QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 4 else r }) * 1_000_000L + it.f.size / 1_000_000 } ?: items.first()
 }
@@ -124,8 +134,8 @@ fun GroupCard(g: TitleGroup, onClick: () -> Unit) {
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (g.isSeries) {
-                        Tag("📺 " + (if (g.seasons > 0) "${g.seasons} ${seasonsWord(g.seasons)}" else "seriál"), cs.tertiary)
-                        if (g.episodes > 0) Tag("${g.episodes} dílů", cs.secondary)
+                        Tag("📺 " + g.seasonLabel, cs.tertiary)
+                        if (g.episodes > 0) Tag("${g.episodes} " + (if (g.episodes == 1) "díl" else if (g.episodes in 2..4) "díly" else "dílů"), cs.secondary)
                     }
                     g.episode?.let { Tag("S%02d E%02d".format(it.first, it.second), cs.tertiary) }
                     g.qualities.forEach { Tag(it, qualityColor(it)) }
