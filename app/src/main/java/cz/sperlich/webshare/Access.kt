@@ -96,8 +96,14 @@ object Access {
         if (System.currentTimeMillis() - last < 24 * 3600 * 1000L) state = State.ALLOWED
     }
 
+    /** Otisk uživatelského jména Webshare (do veřejného seznamu se nepíše čitelně). */
+    fun ownerHash(username: String): String =
+        MessageDigest.getInstance("SHA-256").digest("pvs-owner:${username.trim().lowercase()}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
     suspend fun check(ctx: Context) {
         val code = deviceCode(ctx)
+        val user = Storage(ctx).username
         val result = withContext(Dispatchers.IO) {
             try {
                 val req = Request.Builder().url("$LIST_URL?t=${System.currentTimeMillis() / 60000}").build()
@@ -122,6 +128,12 @@ object Access {
             if (d.optString("code").equals(code, ignoreCase = true) && !d.optBoolean("blocked", false)) {
                 found = d.optString("name").ifEmpty { "povoleno" }
             }
+        }
+        // Zařízení přihlášená účtem správce (Webshare) mají přístup vždy.
+        val owners = result.optJSONArray("owners")
+        if (found == null && owners != null && user.isNotBlank()) {
+            val h = ownerHash(user)
+            for (i in 0 until owners.length()) if (owners.optString(i).equals(h, ignoreCase = true)) found = "správce"
         }
         myName = found
         if (!enabled || found != null) {

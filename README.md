@@ -49,6 +49,7 @@ Seznam je v souboru `pristup.json`:
 }
 ```
 - `enabled: false` = kontrola vypnutá, appka funguje všude.
+- `owners` = otisky (SHA-256 z `pvs-owner:<uživatel webshare malými písmeny>`) účtů správce – zařízení přihlášená tímto účtem kontrolou neprochází.
 - Nové zařízení: appka ukáže formulář (přezdívka + kód zařízení) a žádost se pošle zprávou. Řádek s kódem přidej do `devices`.
 - Zablokování: smaž řádek (nebo přidej `"blocked": true`). Projeví se při dalším spuštění appky.
 - Bez internetu appka pustí zařízení ověřené v posledních 7 dnech.
