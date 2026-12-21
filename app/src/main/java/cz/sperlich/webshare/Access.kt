@@ -146,7 +146,7 @@ object Access {
     }
 
     fun requestText(ctx: Context, name: String) =
-        "Žádost o přístup do PvS Cinema\nJméno: ${name.trim()}\nKód zařízení: ${deviceCode(ctx)}\n" +
+        "Ahoj, prosím o přístup do PvS Cinema.\nJméno: ${name.trim()}\nKód zařízení: ${deviceCode(ctx)}\n" +
             "Zařízení: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}" +
             if (isTvDevice(ctx)) " (televize)" else ""
 }
@@ -185,7 +185,7 @@ fun AccessScreen() {
             Text(
                 if (Access.state == Access.State.OFFLINE)
                     "📶 Přístup teď nejde ověřit – připoj se k internetu a zkus to znovu."
-                else "🔒 Tohle zařízení zatím nemá přístup. Pošli žádost správci.",
+                else "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a pošli zprávu autorovi appky.",
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )
             Card(
@@ -210,16 +210,16 @@ fun AccessScreen() {
                             enabled = name.isNotBlank(),
                             onClick = {
                                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                    .putExtra(Intent.EXTRA_SUBJECT, "Žádost o přístup do PvS Cinema")
+                                    .putExtra(Intent.EXTRA_SUBJECT, "PvS Cinema – žádost o přístup")
                                     .putExtra(Intent.EXTRA_TEXT, Access.requestText(ctx, name))
                                 try {
-                                    ctx.startActivity(Intent.createChooser(send, "Poslat žádost"))
+                                    ctx.startActivity(Intent.createChooser(send, "Poslat zprávu autorovi přes…"))
                                 } catch (e: Exception) {
                                     Toast.makeText(ctx, "Není čím poslat zprávu", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) { Text("📨 Odeslat žádost") }
+                        ) { Text("📨 Poslat zprávu autorovi") }
                         TextButton(onClick = {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("kód", Access.requestText(ctx, name.ifBlank { "?" })))
@@ -227,7 +227,7 @@ fun AccessScreen() {
                         }, modifier = Modifier.fillMaxWidth()) { Text("Zkopírovat žádost") }
                     } else {
                         Text(
-                            "Napiš správci appky tenhle kód a jméno televize (např. „TV obývák“). " +
+                            "Pošli autorovi appky tenhle kód a jméno televize (např. „TV obývák“). " +
                                 "Po povolení zvol Zkontrolovat znovu.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
