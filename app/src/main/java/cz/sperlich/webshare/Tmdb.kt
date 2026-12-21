@@ -166,6 +166,48 @@ class Tmdb(private val key: String) {
         return joined
     }
 
+    class TvInfo(val title: String, val titles: List<String>, val seasons: List<Int>)
+
+    fun findTv(query: String): List<TmdbItem> = page("search/tv", mapOf("query" to query), 1, "tv").first
+
+    fun tvInfo(id: Int): TvInfo {
+        val d = get("tv/$id", mapOf("append_to_response" to "alternative_titles"))
+        val name = d.str("name")
+        val titles = LinkedHashSet<String>()
+        if (name.isNotEmpty()) titles.add(name)
+        val lang = d.str("original_language")
+        if (lang.isEmpty() || lang in listOf("en", "cs", "sk", "fr", "de", "es", "it")) {
+            d.str("original_name").takeIf { it.isNotEmpty() }?.let { titles.add(it) }
+        }
+        // Krátké alternativní názvy by spárovaly cizí seriály.
+        d.optJSONObject("alternative_titles")?.optJSONArray("results")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val t = o.str("title")
+                if (o.str("iso_3166_1") in listOf("CZ", "SK", "US", "GB") && t.length >= 8) titles.add(t)
+            }
+        }
+        val seasons = ArrayList<Int>()
+        d.optJSONArray("seasons")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val n = arr.optJSONObject(i)?.optInt("season_number") ?: 0
+                if (n > 0) seasons.add(n)
+            }
+        }
+        if (titles.isEmpty()) throw TmdbException("Seriál bez názvu")
+        return TvInfo(name.ifEmpty { titles.first() }, titles.toList(), seasons)
+    }
+
+    fun episodeNames(id: Int, season: Int): Map<Int, String> {
+        val arr = get("tv/$id/season/$season", emptyMap()).optJSONArray("episodes") ?: return emptyMap()
+        val out = HashMap<Int, String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out[o.optInt("episode_number")] = o.str("name")
+        }
+        return out
+    }
+
     fun chart(kind: String, chart: String, genre: Int, page: Int): Pair<List<TmdbItem>, Int> {
         val m = kind == "movie"
         val today = LocalDate.now().toString()

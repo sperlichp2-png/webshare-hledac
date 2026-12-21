@@ -222,6 +222,7 @@ data class VersionsRequest(
     val query: String?,
     val series: Boolean,
     val autoPlay: String? = null,
+    val tmdbId: Int? = null,
 )
 
 private val versionOrder = compareBy<Version>(
@@ -454,18 +455,24 @@ fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit
 
 
 // ======================= seriál: série → díly → verze =======================
-data class SeriesRequest(val title: String, val items: List<Item>?, val query: String?)
+data class SeriesRequest(val title: String, val items: List<Item>?, val query: String?, val tmdbId: Int? = null)
 
 @Composable
 fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsRequest) -> Unit, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    var items by remember { mutableStateOf(req.items) }
+    var items by remember(req) { mutableStateOf(if (vm.tmdbKey.isBlank()) req.items else null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var show by remember(req) { mutableStateOf<SeriesFinder.Show?>(null) }
     LaunchedEffect(req) {
-        if (items == null && req.query != null) {
+        val found = SeriesFinder.load(vm, req.tmdbId, req.query ?: req.title)
+        if (found != null) {
+            show = found
+            items = found.items
+        } else if (req.items != null) {
+            items = req.items
+        } else if (req.query != null) {
             try {
-                val found = withContext(Dispatchers.IO) {
-                    // Obě stránky souběžně (dřív se čekalo na první a teprve pak na druhou).
+                val files = withContext(Dispatchers.IO) {
                     coroutineScope {
                         val a = async { vm.api.search(req.query, "video", "", 100, 0).files }
                         val b = async { try { vm.api.search(req.query, "video", "", 100, 100).files } catch (e: WebshareException) { emptyList() } }
@@ -473,7 +480,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                     }
                 }.map { Item.of(it) }.filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
                 val q = normTitle(req.query)
-                items = found.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }.ifEmpty { found }
+                items = files.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }.ifEmpty { files }
             } catch (e: WebshareException) {
                 error = e.message
                 items = emptyList()
@@ -489,7 +496,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
             ?.map { it.key to it.value }.orEmpty()
     }
     var pickedKey by remember(req) { mutableStateOf<String?>(null) }
-    val chooseTitle = req.query != null && titleGroups.size > 1
+    val chooseTitle = show == null && req.query != null && titleGroups.size > 1
     val activeKey = if (chooseTitle) (pickedKey?.takeIf { k -> titleGroups.any { it.first == k } } ?: titleGroups.first().first) else null
     val shownItems = if (chooseTitle) titleGroups.first { it.first == activeKey }.second else list
     val bySeason = remember(shownItems) {
@@ -507,6 +514,16 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }.orEmpty()
     }
 
+    var epNames by remember(req) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    LaunchedEffect(show, current) {
+        epNames = emptyMap()
+        val sh = show ?: return@LaunchedEffect
+        val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
+        epNames = withContext(Dispatchers.IO) {
+            try { Tmdb(vm.tmdbKey).episodeNames(sh.id, sn) } catch (e: TmdbException) { emptyMap() }
+        }
+    }
+
     // Celá stránka místo spodního okna: nahoře návrat a název, pod tím série, zbytek displeje jsou díly.
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
@@ -520,7 +537,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                         modifier = Modifier.focusRing(RoundedCornerShape(50)),
                     ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") }
                     Text(
-                        "📺 " + (if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else req.title),
+                        "📺 " + (if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else show?.title ?: req.title),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
@@ -529,7 +546,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                     list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Hledám díly na Webshare…")
+                        Text("Hledám všechny série na Webshare…")
                     }
                     error != null -> Text(error ?: "", color = cs.error)
                     list.isEmpty() || bySeason == null -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
@@ -582,7 +599,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                             }
                             episodes.forEach { (ep, files) ->
                                 item(key = "e$ep") {
-                                    EpisodeRow("S%02dE%02d".format(current ?: 0, ep), "Díl $ep", files) {
+                                    EpisodeRow("S%02dE%02d".format(current ?: 0, ep), epNames[ep]?.ifEmpty { null } ?: "Díl $ep", files) {
                                         onPickEpisode(
                                             VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)
                                         )

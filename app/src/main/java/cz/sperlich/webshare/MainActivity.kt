@@ -429,9 +429,10 @@ fun App(vm: MainViewModel) {
     }
     chartDetail?.let {
         ChartDetailSheet(vm, it, onFind = { r ->
-            if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query) else versions = r
+            if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query, r.tmdbId) else versions = r
         }) { chartDetail = null }
     }
+    vm.openShow?.let { seriesReq = it; vm.openShow = null }
     seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it) { detail = null } }
@@ -722,6 +723,21 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (vm.cat.video && vm.cat != Cat.EROTIKA) {
+            items(vm.tvMatches.take(3), key = { "tv_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { t ->
+                FilledTonalButton(
+                    onClick = { vm.openShow = SeriesRequest(t.title, null, t.title, t.id) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(16.dp)),
+                ) {
+                    Text(
+                        "📺 Seriál: ${t.title}" + (if (t.year.isNotEmpty()) " (${t.year})" else "") + " – série a díly ›",
+                        maxLines = 2,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                }
+            }
+        }
         if (vm.total > 0) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val filtered = visible.size != vm.items.size

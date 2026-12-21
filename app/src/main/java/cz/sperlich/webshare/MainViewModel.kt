@@ -176,6 +176,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pendingHistory: String? = null
 
+    /** Seriály z TMDB, které odpovídají hledání – nabízí se nad výsledky (jako v Kodi). */
+    val tvMatches = mutableStateListOf<TmdbItem>()
+    var openShow by mutableStateOf<SeriesRequest?>(null)
+    private var tvMatchJob: kotlinx.coroutines.Job? = null
+
+    private fun findShows(text: String) {
+        tvMatchJob?.cancel()
+        tvMatches.clear()
+        val key = tmdbKey
+        if (key.isBlank() || cat == Cat.EROTIKA || NameParser.looksAdult(text)) return
+        tvMatchJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                try { Tmdb(key).findTv(text) } catch (e: TmdbException) { emptyList() }
+            }
+            val q = normTitle(text)
+            tvMatches.addAll(
+                found.filter { normTitle(it.title).contains(q) || normTitle(it.original).contains(q) }
+                    .sortedByDescending { normTitle(it.title) == q || normTitle(it.original) == q }
+                    .take(8)
+            )
+        }
+    }
+
     // ---------- hledání ----------
     fun search(q: String = query) {
         val text = q.trim()
@@ -185,6 +208,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Hledání pro dospělé se do historie neukládá: ani v Erotice, ani když je zapnuté 18+ (tam se nedá poznat,
         // co je pro dospělé), ani když většina nalezených souborů vypadá jako obsah pro dospělé.
         pendingHistory = if (!showAdult && cat != Cat.EROTIKA && !NameParser.looksAdult(text)) text else null
+        findShows(text)
         restart()
     }
 
