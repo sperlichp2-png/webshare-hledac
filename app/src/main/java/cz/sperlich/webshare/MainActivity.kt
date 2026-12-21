@@ -691,9 +691,15 @@ fun FilterBar(vm: MainViewModel) {
 
 @Composable
 fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup) -> Unit) {
-    val visible = vm.visible()
+    // Výpočty se drží v paměti a přepočítají se jen při změně dat (dřív se opakovaly při každém překreslení).
+    val visible by remember(vm) { derivedStateOf { vm.visible() } }
     // Video se seskupí podle titulu – klepnutím nabídka verzí (jazyk, kvalita) jako v Kodi.
-    val groups = if (vm.cat.video && vm.grouped) groupItems(visible) else null
+    val groups by remember(vm) {
+        derivedStateOf {
+            if (vm.cat.video && vm.grouped) groupItems(visible, vm.searchedQuery, bySize = vm.cat == Cat.SERIALY) else null
+        }
+    }
+    val groupList = groups
     val grid = rememberLazyGridState()
     val nearEnd by remember {
         derivedStateOf {
@@ -723,7 +729,7 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
                     Text(
                         "Nalezeno ${vm.total} souborů" +
                             (if (filtered) " · po filtru ${visible.size}" else "") +
-                            (groups?.let { " · ${it.size} titulů" } ?: ""),
+                            (groupList?.let { " · ${it.size} titulů" } ?: ""),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
@@ -736,8 +742,8 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
                 }
             }
         }
-        if (groups != null) {
-            items(groups, key = { "g_" + it.key }) { g ->
+        if (groupList != null) {
+            items(groupList, key = { "g_" + it.key }) { g ->
                 Box(Modifier.animateItem()) { GroupCard(g) { onOpenGroup(g) } }
             }
         } else {

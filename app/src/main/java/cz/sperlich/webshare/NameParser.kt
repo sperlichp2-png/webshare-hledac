@@ -62,11 +62,16 @@ object NameParser {
     fun isVideo(f: WsFile) = ext(f) in VIDEO_EXT
     fun isAudio(f: WsFile) = ext(f) in AUDIO_EXT
 
+    private val MARKS = Regex("\\p{Mn}+")
+    private val NON_WORD = Regex("[\\W_]+")
+    private val SPACES = Regex("\\s+")
+    private val BRACKET = Regex("[\\[(]")
+
     fun stripDiacritics(s: String): String =
-        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(MARKS, "")
 
     private fun tokens(s: String): Set<String> =
-        stripDiacritics(s).lowercase().split(Regex("[\\W_]+")).filter { it.isNotEmpty() }.toSet()
+        stripDiacritics(s).lowercase().split(NON_WORD).filter { it.isNotEmpty() }.toSet()
 
     private fun spaced(name: String) = name.replace('.', ' ').replace('_', ' ')
 
@@ -106,13 +111,13 @@ object NameParser {
         var s = name
         val dot = s.lastIndexOf('.')
         if (dot > 0 && s.length - dot <= 5) s = s.substring(0, dot)
-        s = spaced(s).replace(Regex("\\s+"), " ").trim()
+        s = spaced(s).replace(SPACES, " ").trim()
         val cuts = mutableListOf<Int>()
         YEAR.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
         EP.forEach { rx -> rx.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) } }
         SEASON.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
         CUT.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
-        Regex("[\\[(]").find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
+        BRACKET.find(s)?.let { if (it.range.first > 0) cuts.add(it.range.first) }
         val cut = cuts.minOrNull()
         val title = (if (cut != null) s.substring(0, cut) else s).trim(' ', '-', '–', '(', '[', ',')
         return title.ifEmpty { s }

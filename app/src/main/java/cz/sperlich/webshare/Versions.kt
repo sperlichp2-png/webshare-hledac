@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -91,8 +93,9 @@ data class TitleGroup(
 
 val QUALITY_RANK = listOf("4K", "1080p", "720p", "SD", "")
 
+private val NORM_RX = Regex("[^a-z0-9]+")
 fun normTitle(s: String) =
-    NameParser.stripDiacritics(s).lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    NameParser.stripDiacritics(s).lowercase().replace(NORM_RX, " ").trim()
 
 private val SEASON_RX = Regex("(?i)\\bs(\\d{1,2})\\b|\\bseason\\s?(\\d{1,2})\\b|\\b(\\d{1,2})\\s?\\.?\\s?(serie|série|rada|řada)\\b")
 
@@ -100,7 +103,7 @@ private val SEASON_RX = Regex("(?i)\\bs(\\d{1,2})\\b|\\bseason\\s?(\\d{1,2})\\b|
 fun seasonOf(i: Item): Int? = i.episode?.first ?: SEASON_RX.find(i.f.name.replace('.', ' ').replace('_', ' '))
     ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
 
-fun groupItems(items: List<Item>): List<TitleGroup> {
+fun groupItems(items: List<Item>, query: String = "", bySize: Boolean = false): List<TitleGroup> {
     val map = LinkedHashMap<String, MutableList<Item>>()
     items.forEach { i ->
         // Seriály: jedna skupina za celý seriál (série a díly se vyberou až uvnitř).
@@ -108,10 +111,25 @@ fun groupItems(items: List<Item>): List<TitleGroup> {
         else normTitle(i.title) + "|" + (i.year ?: "")
         map.getOrPut(key) { mutableListOf() }.add(i)
     }
-    return map.map { (k, list) ->
+    val groups = map.map { (k, list) ->
         val series = list.any { it.isSeries }
         TitleGroup(k, list.first().title, if (series) null else list.first().year, null, list)
     }
+    val q = normTitle(query)
+    if (q.isEmpty()) return groups
+    // Nejdřív přesná shoda názvu, pak začátek názvu, pak obsahuje; u seriálů navíc větší seriály (víc dílů) nahoru.
+    fun rank(g: TitleGroup): Int {
+        val t = normTitle(g.title)
+        return when {
+            t == q -> 0
+            t.startsWith(q) -> 1
+            t.contains(q) -> 2
+            else -> 3
+        }
+    }
+    return groups.sortedWith(
+        compareBy<TitleGroup> { rank(it) }.thenBy { if (bySize) -it.items.size else 0 }
+    )
 }
 
 @Composable
@@ -446,9 +464,12 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         if (items == null && req.query != null) {
             try {
                 val found = withContext(Dispatchers.IO) {
-                    val a = vm.api.search(req.query, "video", "", 100, 0).files
-                    val b = if (a.size >= 100) vm.api.search(req.query, "video", "", 100, 100).files else emptyList()
-                    (a + b).distinctBy { it.ident }
+                    // Obě stránky souběžně (dřív se čekalo na první a teprve pak na druhou).
+                    coroutineScope {
+                        val a = async { vm.api.search(req.query, "video", "", 100, 0).files }
+                        val b = async { try { vm.api.search(req.query, "video", "", 100, 100).files } catch (e: WebshareException) { emptyList() } }
+                        (a.await() + b.await()).distinctBy { it.ident }
+                    }
                 }.map { Item.of(it) }.filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
                 val q = normTitle(req.query)
                 items = found.filter { normTitle(it.title).let { t -> t.contains(q) || q.contains(t) && t.length > 2 } }.ifEmpty { found }
@@ -459,88 +480,115 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }
     }
     val list = items
-    // Ze žebříčku může hledání vrátit různé seriály se stejným slovem v názvu („Blue“ → Blue Bloods…):
-    // nejdřív nabídnout výběr seriálu, přesná shoda názvu je první a předvybraná.
-    val qNorm = normTitle(req.query ?: req.title)
-    val titleGroups = list?.groupBy { normTitle(it.title) }?.entries
-        ?.sortedWith(compareBy<Map.Entry<String, List<Item>>> { if (it.key == qNorm) 0 else 1 }.thenByDescending { it.value.size })
-        ?.map { it.key to it.value }.orEmpty()
+    // Těžké výpočty jen jednou pro dané soubory (dřív se opakovaly při každém překreslení).
+    val qNorm = remember(req) { normTitle(req.query ?: req.title) }
+    val titleGroups = remember(list) {
+        list?.groupBy { normTitle(it.title) }?.entries
+            ?.sortedWith(compareBy<Map.Entry<String, List<Item>>> { if (it.key == qNorm) 0 else 1 }.thenByDescending { it.value.size })
+            ?.map { it.key to it.value }.orEmpty()
+    }
     var pickedKey by remember(req) { mutableStateOf<String?>(null) }
     val chooseTitle = req.query != null && titleGroups.size > 1
     val activeKey = if (chooseTitle) (pickedKey?.takeIf { k -> titleGroups.any { it.first == k } } ?: titleGroups.first().first) else null
     val shownItems = if (chooseTitle) titleGroups.first { it.first == activeKey }.second else list
-    val bySeason = shownItems?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
-    var season by remember { mutableStateOf<Int?>(null) }
+    val bySeason = remember(shownItems) {
+        shownItems?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
+    }
+    var season by remember(req) { mutableStateOf<Int?>(null) }
     val current = season?.takeIf { bySeason?.containsKey(it) == true } ?: bySeason?.keys?.firstOrNull()
+    val episodesBySeason = remember(bySeason) {
+        bySeason?.mapValues { (_, files) ->
+            Triple(
+                files.filter { it.episode == null },
+                files.filter { it.episode != null }.groupBy { it.episode!!.second }.toSortedMap(),
+                files.mapNotNull { it.episode?.second }.toSet().size,
+            )
+        }.orEmpty()
+    }
 
-    ModalBottomSheet(
+    // Celá stránka místo spodního okna: nahoře návrat a název, pod tím série, zbytek displeje jsou díly.
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = cs.surfaceContainerLow,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text("📺 ${req.title}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            when {
-                list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Hledám díly na Webshare…")
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = cs.background) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                    androidx.compose.material3.IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                    ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") }
+                    Text(
+                        "📺 " + (if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else req.title),
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
                 }
-                error != null -> Text(error ?: "", color = cs.error)
-                list.isEmpty() || bySeason == null -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
-                else -> {
-                    if (chooseTitle) {
-                        Text("Které to je?", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            titleGroups.take(12).forEach { (key, files) ->
+                when {
+                    list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Hledám díly na Webshare…")
+                    }
+                    error != null -> Text(error ?: "", color = cs.error)
+                    list.isEmpty() || bySeason == null -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
+                    else -> {
+                        if (chooseTitle) {
+                            Text("Které to je?", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                            androidx.compose.foundation.lazy.LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            ) {
+                                items(titleGroups.take(15), key = { it.first }) { (key, files) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = key == activeKey,
+                                        onClick = { pickedKey = key; season = null },
+                                        label = { Text("${files.first().title} · ${files.size}", maxLines = 1) },
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                                    )
+                                }
+                            }
+                        }
+                        Text("Série", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        ) {
+                            items(bySeason.keys.toList(), key = { it }) { sn ->
+                                val n = episodesBySeason[sn]?.third ?: 0
                                 androidx.compose.material3.FilterChip(
-                                    selected = key == activeKey,
-                                    onClick = { pickedKey = key; season = null },
-                                    label = { Text("${files.first().title} · ${files.size}", maxLines = 1) },
+                                    selected = sn == current,
+                                    onClick = { season = sn },
+                                    label = { Text(if (sn == 0) "Ostatní" else "$sn. série" + if (n > 0) " · $n" else "") },
                                     shape = RoundedCornerShape(50),
                                     modifier = Modifier.focusRing(RoundedCornerShape(50)),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    // Výběr série
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        bySeason.forEach { (sn, eps) ->
-                            val n = eps.mapNotNull { it.episode?.second }.toSet().size
-                            androidx.compose.material3.FilterChip(
-                                selected = sn == current,
-                                onClick = { season = sn },
-                                label = { Text(if (sn == 0) "Ostatní" else "$sn. série" + if (n > 0) " · $n" else "") },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.focusRing(RoundedCornerShape(50)),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    val inSeason = bySeason[current].orEmpty()
-                    val packs = inSeason.filter { it.episode == null }
-                    val episodes = inSeason.filter { it.episode != null }.groupBy { it.episode!!.second }.toSortedMap()
-                    val maxH = (LocalConfiguration.current.screenHeightDp * 0.7f).dp
-                    LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (packs.isNotEmpty()) {
-                            item(key = "pack") {
-                                EpisodeRow("📦", "Celá série v jednom", packs) {
-                                    onPickEpisode(VersionsRequest("${req.title} – ${current}. série", packs, null, true))
+                        val (packs, episodes, _) = episodesBySeason[current] ?: Triple(emptyList(), java.util.TreeMap<Int, List<Item>>(), 0)
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 6.dp, bottom = 24.dp),
+                        ) {
+                            if (packs.isNotEmpty()) {
+                                item(key = "pack") {
+                                    EpisodeRow("📦", "Celá série v jednom", packs) {
+                                        onPickEpisode(VersionsRequest("${req.title} – ${current}. série", packs, null, true))
+                                    }
+                                }
+                            }
+                            episodes.forEach { (ep, files) ->
+                                item(key = "e$ep") {
+                                    EpisodeRow("S%02dE%02d".format(current ?: 0, ep), "Díl $ep", files) {
+                                        onPickEpisode(
+                                            VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)
+                                        )
+                                    }
                                 }
                             }
                         }
-                        episodes.forEach { (ep, files) ->
-                            item(key = "e$ep") {
-                                EpisodeRow("S%02dE%02d".format(current ?: 0, ep), "Díl $ep", files) {
-                                    onPickEpisode(
-                                        VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)
-                                    )
-                                }
-                            }
-                        }
-                        item { Spacer(Modifier.height(24.dp)) }
                     }
                 }
             }

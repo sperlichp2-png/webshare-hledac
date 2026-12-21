@@ -13,6 +13,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
 enum class Cat(val label: String, val api: String, val video: Boolean, val emoji: String) {
@@ -37,7 +40,7 @@ enum class Sort(val label: String, val api: String) {
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
-        const val PAGE = 50
+        const val PAGE = 100
     }
 
     val store = Storage(app)
@@ -273,16 +276,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val before = visible().size
                 var pages = 0
                 do {
-                    val res = withContext(Dispatchers.IO) { api.search(q, c, s, PAGE, offset) }
+                    // Při filtrech (Seriály, kvalita, jazyk) se další stránky berou souběžně, ať se čeká jen jednou.
+                    val batch = if (pages == 0) 1 else 2
+                    val startOffset = offset
+                    val results = withContext(Dispatchers.IO) {
+                        coroutineScope {
+                            (0 until batch).map { k ->
+                                async {
+                                    try {
+                                        api.search(q, c, s, PAGE, startOffset + k * PAGE)
+                                    } catch (e: WebshareException) {
+                                        if (k == 0) throw e else null
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
                     if (gen != generation) return@launch
-                    total = res.total
-                    offset += PAGE
-                    val known = items.mapTo(HashSet()) { it.f.ident }
-                    items.addAll(res.files.filter { known.add(it.ident) }.map { Item.of(it) })
-                    if (res.files.size < PAGE || offset >= res.total) endReached = true
-                    pages++
-                    // Při filtrech (Filmy, kvalita, jazyk) se dotahuje další stránka, dokud není co ukázat.
-                } while (!endReached && visible().size - before < 15 && pages < 5)
+                    for (res in results) {
+                        if (res == null) break
+                        total = res.total
+                        offset += PAGE
+                        val known = items.mapTo(HashSet()) { it.f.ident }
+                        items.addAll(res.files.filter { known.add(it.ident) }.map { Item.of(it) })
+                        if (res.files.size < PAGE || offset >= res.total) { endReached = true; break }
+                    }
+                    pages += batch
+                } while (!endReached && visible().size - before < 15 && pages < 6)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WebshareException) {
