@@ -36,6 +36,13 @@ class Storage(ctx: Context) {
             secure.edit().putString("tmdb_key", v).apply()
         }
 
+    /** Klíč správce k serveru se žádostmi o přístup (jen na zařízení správce). */
+    var adminKey: String
+        get() = secure.getString("admin_key", "") ?: ""
+        set(v) {
+            secure.edit().putString("admin_key", v).apply()
+        }
+
     fun clearLogin() {
         secure.edit().remove("token").apply()
     }

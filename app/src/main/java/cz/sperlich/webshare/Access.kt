@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,8 +54,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -79,6 +83,64 @@ object Access {
         private set
     var myName by mutableStateOf<String?>(null)
         private set
+    /** Adresa serveru se žádostmi (z pristup.json), prázdná = žádosti se posílají jen zprávou. */
+    var server by mutableStateOf("")
+        private set
+    /** Stav žádosti tohoto zařízení na serveru: none / pending / approved / denied. */
+    var requestStatus by mutableStateOf("none")
+        private set
+    /** Počet čekajících žádostí (jen pro správce s klíčem). */
+    var pendingCount by mutableStateOf(0)
+
+    private val JSON_T = "application/json; charset=utf-8".toMediaType()
+
+    private suspend fun call(method: String, path: String, body: JSONObject? = null, key: String = ""): JSONObject? =
+        withContext(Dispatchers.IO) {
+            try {
+                val b = Request.Builder().url(server + path)
+                if (key.isNotEmpty()) b.header("x-klic", key)
+                if (method == "POST") b.post((body ?: JSONObject()).toString().toRequestBody(JSON_T)) else b.get()
+                http.newCall(b.build()).execute().use { r ->
+                    val txt = r.body?.string() ?: "{}"
+                    if (!r.isSuccessful) JSONObject().put("error", "http${r.code}") else JSONObject(txt)
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+    /** Odeslání žádosti o přístup na server. */
+    suspend fun sendRequest(ctx: Context, name: String): Boolean {
+        if (server.isEmpty()) return false
+        val dev = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}" + if (isTvDevice(ctx)) " (televize)" else ""
+        val r = call(
+            "POST", "/zadost",
+            JSONObject().put("code", deviceCode(ctx)).put("name", name.trim()).put("device", dev),
+        )
+        val st = r?.optString("status", "") ?: ""
+        if (st.isNotEmpty()) requestStatus = st
+        return st.isNotEmpty()
+    }
+
+    class Req(val code: String, val name: String, val device: String, val status: String, val ts: Long)
+
+    /** Seznam žádostí (správce). null = chyba/špatný klíč. */
+    suspend fun adminList(key: String): List<Req>? {
+        val r = call("GET", "/seznam", key = key) ?: return null
+        val arr = r.optJSONArray("items") ?: return null
+        val out = ArrayList<Req>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(Req(o.optString("code"), o.optString("name"), o.optString("device"), o.optString("status"), o.optLong("ts")))
+        }
+        pendingCount = out.count { it.status == "pending" }
+        return out
+    }
+
+    suspend fun adminSet(key: String, code: String, status: String): Boolean {
+        val r = call("POST", "/rozhodnout", JSONObject().put("code", code).put("status", status), key)
+        return r?.optBoolean("ok", false) == true
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("pristup", Context.MODE_PRIVATE)
 
@@ -135,10 +197,18 @@ object Access {
             val h = ownerHash(user)
             for (i in 0 until owners.length()) if (owners.optString(i).equals(h, ignoreCase = true)) found = "správce"
         }
+        server = result.optString("server", "").trim().trimEnd('/')
+        if (found == null && enabled && server.isNotEmpty()) {
+            val st = call("GET", "/stav?code=$code")
+            requestStatus = st?.optString("status", "none") ?: "none"
+            if (requestStatus == "approved") found = st?.optString("name").orEmpty().ifEmpty { "povoleno" }
+        }
         myName = found
         if (!enabled || found != null) {
             prefs(ctx).edit().putLong("ok", System.currentTimeMillis()).apply()
             state = State.ALLOWED
+            val key = Storage(ctx).adminKey
+            if (key.isNotEmpty() && server.isNotEmpty()) adminList(key)
         } else {
             prefs(ctx).edit().remove("ok").apply()
             state = State.DENIED
@@ -160,6 +230,7 @@ fun AccessScreen() {
     val code = remember { Access.deviceCode(ctx) }
     var name by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
     val isTv = isTvDevice(ctx)
 
     Box(
@@ -185,6 +256,12 @@ fun AccessScreen() {
             Text(
                 if (Access.state == Access.State.OFFLINE)
                     "📶 Přístup teď nejde ověřit – připoj se k internetu a zkus to znovu."
+                else if (Access.requestStatus == "pending")
+                    "⏳ Žádost je odeslaná. Čeká na schválení – pak klepni na Zkontrolovat znovu."
+                else if (Access.requestStatus == "denied")
+                    "⛔ Žádost byla zamítnuta."
+                else if (Access.server.isNotEmpty())
+                    "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a odešli žádost."
                 else "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a pošli zprávu autorovi appky.",
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )
@@ -206,7 +283,24 @@ fun AccessScreen() {
                             placeholder = { Text("např. Zuzka") },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(
+                        if (Access.server.isNotEmpty() && Access.requestStatus != "denied") {
+                            Button(
+                                enabled = name.isNotBlank() && !sending,
+                                onClick = {
+                                    sending = true
+                                    scope.launch {
+                                        val ok = Access.sendRequest(ctx, name)
+                                        sending = false
+                                        Toast.makeText(
+                                            ctx, if (ok) "Žádost odeslána" else "Žádost se nepodařilo odeslat",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                            ) { Text(if (sending) "Odesílám…" else if (Access.requestStatus == "pending") "📨 Odeslat znovu" else "📨 Odeslat žádost") }
+                        }
+                        OutlinedButton(
                             enabled = name.isNotBlank(),
                             onClick = {
                                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -219,13 +313,30 @@ fun AccessScreen() {
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) { Text("📨 Poslat zprávu autorovi") }
+                        ) { Text("✉️ Poslat zprávu autorovi") }
                         TextButton(onClick = {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("kód", Access.requestText(ctx, name.ifBlank { "?" })))
                             Toast.makeText(ctx, "Žádost zkopírována", Toast.LENGTH_SHORT).show()
                         }, modifier = Modifier.fillMaxWidth()) { Text("Zkopírovat žádost") }
                     } else {
+                        if (Access.server.isNotEmpty() && Access.requestStatus != "denied") {
+                            Button(
+                                enabled = !sending,
+                                onClick = {
+                                    sending = true
+                                    scope.launch {
+                                        val ok = Access.sendRequest(ctx, "Televize ${android.os.Build.MODEL}")
+                                        sending = false
+                                        Toast.makeText(
+                                            ctx, if (ok) "Žádost odeslána" else "Žádost se nepodařilo odeslat",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(52.dp).focusRing(MaterialTheme.shapes.extraLarge),
+                            ) { Text(if (sending) "Odesílám…" else "📨 Odeslat žádost") }
+                        }
                         Text(
                             "Pošli autorovi appky tenhle kód a jméno televize (např. „TV obývák“). " +
                                 "Po povolení zvol Zkontrolovat znovu.",
@@ -249,6 +360,97 @@ fun AccessScreen() {
                 modifier = Modifier.fillMaxWidth().focusRing(MaterialTheme.shapes.extraLarge),
             ) { Text(if (checking) "Kontroluji…" else "🔄 Zkontrolovat znovu") }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+
+/** Správa žádostí o přístup (jen pro správce, který zadal klíč k serveru). */
+@Composable
+fun AdminRequests() {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val st = remember { Storage(ctx) }
+    var key by remember { mutableStateOf(st.adminKey) }
+    var keyField by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf<List<Access.Req>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun load() {
+        if (key.isEmpty()) return
+        busy = true
+        scope.launch {
+            val r = Access.adminList(key)
+            busy = false
+            if (r == null) error = "Nepodařilo se načíst – zkontroluj klíč a internet." else { error = null; items = r }
+        }
+    }
+    LaunchedEffect(key) { load() }
+
+    fun decide(code: String, status: String) {
+        scope.launch {
+            val ok = Access.adminSet(key, code, status)
+            if (!ok) Toast.makeText(ctx, "Nepodařilo se uložit", Toast.LENGTH_SHORT).show()
+            load()
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Žádosti o přístup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        if (key.isEmpty()) {
+            Text(
+                "Zadej klíč správce (ten, který sis nastavil v Cloudflare jako KLIC). Zůstane jen v tomto zařízení.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = keyField, onValueChange = { keyField = it.trim() }, singleLine = true,
+                label = { Text("Klíč správce") }, modifier = Modifier.fillMaxWidth(),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            Button(enabled = keyField.isNotEmpty(), onClick = {
+                st.adminKey = keyField; key = keyField; keyField = ""
+            }) { Text("Uložit klíč") }
+            return@Column
+        }
+        error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !busy, onClick = { load() }) { Text(if (busy) "Načítám…" else "🔄 Obnovit") }
+            TextButton(onClick = { st.adminKey = ""; key = ""; items = null }) { Text("Odhlásit klíč") }
+        }
+        val list = items ?: emptyList()
+        if (items != null && list.isEmpty()) {
+            Text("Žádné žádosti.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        }
+        for (r in list) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(r.name.ifEmpty { "(bez jména)" }, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${r.code} · ${r.device}",
+                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Text(
+                        when (r.status) {
+                            "pending" -> "⏳ Čeká na schválení"
+                            "approved" -> "✔ Schváleno"
+                            else -> "⛔ Zamítnuto"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (r.status != "approved") Button(onClick = { decide(r.code, "approved") }) { Text("Schválit") }
+                        if (r.status == "pending") OutlinedButton(onClick = { decide(r.code, "denied") }) { Text("Zamítnout") }
+                        if (r.status == "approved") OutlinedButton(onClick = { decide(r.code, "denied") }) { Text("Odebrat přístup") }
+                        if (r.status != "pending") TextButton(onClick = { decide(r.code, "delete") }) { Text("Smazat") }
+                    }
+                }
+            }
         }
     }
 }

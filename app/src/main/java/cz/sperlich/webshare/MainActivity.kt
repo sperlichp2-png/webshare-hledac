@@ -228,7 +228,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Access.quickStart(this)
-        lifecycleScope.launch { Access.check(this@MainActivity) }
+        lifecycleScope.launch {
+            Access.check(this@MainActivity)
+            if (Access.pendingCount > 0) {
+                android.widget.Toast.makeText(
+                    this@MainActivity, "Čekající žádosti o přístup: ${Access.pendingCount} (Účet → Přístup)",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
         Cast.init(this)
         if (isTvDevice(this)) TvReceiverService.start(this)
         if (savedInstanceState == null) handleIntent(intent)
@@ -1094,6 +1102,9 @@ fun AccountScreen(vm: MainViewModel) {
             },
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
+        if (Access.server.isNotEmpty() && (Access.myName == "správce" || Storage(ctx).adminKey.isNotEmpty())) {
+            AdminRequests()
+        }
 
         HorizontalDivider()
         SectionTitle("Aktualizace")
