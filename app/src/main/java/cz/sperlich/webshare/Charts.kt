@@ -147,6 +147,31 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
                     label = { it.label },
                     onClick = { vm.selectChart(it.id) },
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val sorts = listOf("rank" to "Pořadí", "rating" to "Hodnocení ★", "new" to "Nejnovější", "name" to "Název")
+                    DropChip(
+                        "↕ " + (sorts.firstOrNull { it.first == vm.chartSort }?.second ?: "Pořadí"),
+                        active = vm.chartSort != "rank",
+                        modifier = Modifier.weight(1f),
+                    ) { close ->
+                        sorts.forEach { (k, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = { close(); vm.chartSort = k },
+                            )
+                        }
+                    }
+                    val mins = listOf(0 to "Vše", 6 to "★ 6+", 7 to "★ 7+", 8 to "★ 8+")
+                    DropChip(
+                        if (vm.chartMinRating == 0) "★ Hodnocení" else "★ ${vm.chartMinRating}+",
+                        active = vm.chartMinRating > 0,
+                        modifier = Modifier.weight(1f),
+                    ) { close ->
+                        mins.forEach { (k, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { close(); vm.chartMinRating = k })
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = vm.onlyAvailable,

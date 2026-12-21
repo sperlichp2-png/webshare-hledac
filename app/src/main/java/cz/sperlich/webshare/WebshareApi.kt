@@ -1,6 +1,7 @@
 package cz.sperlich.webshare
 
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.w3c.dom.Element
@@ -43,6 +44,34 @@ data class FileInfo(
 data class UserInfo(val username: String, val vip: Boolean, val vipUntil: String, val daysLeft: Int)
 
 data class SearchResult(val total: Int, val files: List<WsFile>)
+
+data class WsFolder(val ident: String, val name: String, val path: String)
+
+data class MyListing(val folders: List<WsFolder>, val files: List<WsFile>)
+
+/** Tělo požadavku, které soubor čte postupně z disku (velké soubory) a hlásí průběh. */
+class StreamBody(
+    private val open: () -> java.io.InputStream,
+    private val size: Long,
+    private val onProgress: (Long) -> Unit,
+) : okhttp3.RequestBody() {
+    override fun contentType() = "application/octet-stream".toMediaType()
+    override fun contentLength() = size
+    override fun isOneShot() = true
+    override fun writeTo(sink: okio.BufferedSink) {
+        open().use { inp ->
+            val buf = ByteArray(64 * 1024)
+            var done = 0L
+            while (true) {
+                val n = inp.read(buf)
+                if (n < 0) break
+                sink.write(buf, 0, n)
+                done += n
+                onProgress(done)
+            }
+        }
+    }
+}
 
 /** Klient pro API Webshare.cz – stejné volání jako v Kodi doplňku plugin.video.webshare.hledani. */
 class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
@@ -185,6 +214,84 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
         val link = root.text("link")
         if (link.isEmpty()) throw WebshareException("Webshare nevrátil odkaz na soubor")
         return link
+    }
+
+    // ---------- moje soubory ----------
+    /** Vlastní soubory a složky v dané cestě ("/" = kořen). sortBy: name, size, downloads, created */
+    fun myFiles(path: String, sortBy: String, sortOrder: String): MyListing {
+        val root = call(
+            "files", mapOf(
+                "path" to path, "sort_by" to sortBy, "sort_order" to sortOrder,
+                "limit" to "300", "offset" to "0",
+            )
+        )
+        val folders = root.children("folder").filter { it.text("removed") != "1" }.map {
+            WsFolder(it.text("ident"), it.text("name"), it.text("path"))
+        }.filter { it.name.isNotEmpty() }
+        val files = root.children("file").filter { it.text("removed") != "1" }.map { f ->
+            WsFile(
+                ident = f.text("ident"),
+                name = f.text("name"),
+                type = f.text("type").lowercase().ifEmpty { f.text("name").substringAfterLast('.', "").lowercase() },
+                size = f.text("size").toLongOrNull() ?: 0L,
+                img = "",
+                password = f.text("password") == "1",
+            )
+        }.filter { it.ident.isNotEmpty() }
+        return MyListing(folders, files)
+    }
+
+    fun createFolder(path: String, private: Boolean) {
+        call("create_folder", mapOf("path" to path, "private" to if (private) "1" else "0"))
+    }
+
+    fun removeFile(ident: String) {
+        call("remove_file", mapOf("ident" to ident))
+    }
+
+    /** Nahraje soubor na Webshare do složky [folder] (cesta). Vrátí ident nového souboru. */
+    fun upload(
+        name: String,
+        folder: String,
+        private: Boolean,
+        size: Long,
+        open: () -> java.io.InputStream,
+        onProgress: (Long) -> Unit,
+    ): String {
+        val url = call("upload_url", emptyMap()).text("url")
+        if (url.isEmpty()) throw WebshareException("Webshare nevrátil adresu pro nahrání")
+        val client = http.newBuilder()
+            .writeTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .build()
+
+        fun attempt(field: String): String {
+            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                .addFormDataPart("name", name)
+                .addFormDataPart("wst", token)
+                .addFormDataPart("folder", folder)
+                .addFormDataPart("private", if (private) "1" else "0")
+                .addFormDataPart("adult", "0")
+                .addFormDataPart("total", size.toString())
+                .addFormDataPart(field, name, StreamBody(open, size, onProgress))
+                .build()
+            val raw = client.newCall(Request.Builder().url(url).post(body).build()).execute().use { r ->
+                if (!r.isSuccessful) throw WebshareException("Nahrávání selhalo (HTTP ${r.code})")
+                r.body?.string() ?: ""
+            }
+            return Regex("<ident>([^<]+)</ident>").find(raw)?.groupValues?.get(1)
+                ?: Regex("\"ident\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
+                ?: ""
+        }
+        try {
+            val id = attempt("file").ifEmpty { attempt("data") }
+            if (id.isEmpty()) throw WebshareException("Webshare nahrání nepotvrdil")
+            return id
+        } catch (e: WebshareException) {
+            throw e
+        } catch (e: Exception) {
+            throw WebshareException("Nahrávání se přerušilo. Zkontroluj připojení a zkus to znovu.")
+        }
     }
 
     /** Stáhne menší soubor (titulky) do paměti. */

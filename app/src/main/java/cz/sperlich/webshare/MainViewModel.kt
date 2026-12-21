@@ -324,8 +324,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.onlyAvailable = on
     }
 
-    fun chartVisible(): List<TmdbItem> =
-        if (onlyAvailable) chartItems.filter { (chartAvail[it.type + it.id] ?: -1) > 0 } else chartItems.toList()
+    /** Řazení žebříčku: rank (pořadí žebříčku), rating, new, name. */
+    var chartSort by mutableStateOf("rank")
+    var chartMinRating by mutableIntStateOf(0)
+
+    fun chartVisible(): List<TmdbItem> {
+        var l = if (onlyAvailable) chartItems.filter { (chartAvail[it.type + it.id] ?: -1) > 0 } else chartItems.toList()
+        if (chartMinRating > 0) l = l.filter { it.rating >= chartMinRating }
+        return when (chartSort) {
+            "rating" -> l.sortedWith(compareByDescending<TmdbItem> { it.rating }.thenByDescending { it.votes })
+            "new" -> l.sortedByDescending { it.year }
+            "name" -> l.sortedBy { NameParser.stripDiacritics(it.title).lowercase() }
+            else -> l
+        }
+    }
 
     fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) < 0 }
 
@@ -438,6 +450,112 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cat = if (series) Cat.SERIALY else Cat.FILMY
         tab = 0
         search(title)
+    }
+
+    // ---------- moje soubory na Webshare ----------
+    var myPath by mutableStateOf("/")
+        private set
+    var myListing by mutableStateOf<MyListing?>(null)
+        private set
+    var myLoading by mutableStateOf(false)
+        private set
+    var myError by mutableStateOf<String?>(null)
+        private set
+    var mySort by mutableStateOf("created")
+        private set
+
+    fun loadMy() {
+        val path = myPath
+        val sort = mySort
+        myLoading = true
+        myError = null
+        viewModelScope.launch {
+            try {
+                val order = if (sort == "name") "asc" else "desc"
+                val l = withContext(Dispatchers.IO) { api.myFiles(path, sort, order) }
+                if (path == myPath) myListing = l
+            } catch (e: WebshareException) {
+                myError = e.message
+            } finally {
+                myLoading = false
+            }
+        }
+    }
+
+    fun openMyFolder(path: String) {
+        myPath = if (path.startsWith("/")) path else "/$path"
+        myListing = null
+        loadMy()
+    }
+
+    fun setMySort(s: String) {
+        mySort = s
+        loadMy()
+    }
+
+    fun createMyFolder(name: String, private: Boolean) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.createFolder(myPath.trimEnd('/') + "/" + name, private) }
+                loadMy()
+            } catch (e: WebshareException) {
+                myError = e.message
+            }
+        }
+    }
+
+    fun removeMy(ident: String) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.removeFile(ident) }
+                loadMy()
+            } catch (e: WebshareException) {
+                myError = e.message
+            }
+        }
+    }
+
+    var uploading by mutableStateOf(false)
+        private set
+    var uploadName by mutableStateOf("")
+        private set
+    var uploadProgress by mutableStateOf(0f)
+        private set
+    var uploadMsg by mutableStateOf<String?>(null)
+        private set
+
+    fun uploadMy(uri: android.net.Uri, name: String, size: Long, private: Boolean) {
+        if (uploading) return
+        val folder = myPath
+        val cr = getApplication<Application>().contentResolver
+        uploading = true
+        uploadName = name
+        uploadProgress = 0f
+        uploadMsg = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    api.upload(
+                        name, folder, private, size,
+                        open = { cr.openInputStream(uri) ?: throw WebshareException("Soubor nejde otevřít") },
+                        onProgress = { done ->
+                            val pr = (done.toFloat() / size).coerceIn(0f, 1f)
+                            if (pr - uploadProgress >= 0.01f || pr >= 1f) {
+                                viewModelScope.launch { uploadProgress = pr }
+                            }
+                        },
+                    )
+                }
+                uploadMsg = "✔ Nahráno: $name"
+                loadMy()
+            } catch (e: WebshareException) {
+                uploadMsg = "✖ ${e.message}"
+            } catch (e: Exception) {
+                uploadMsg = "✖ Nahrávání selhalo"
+            } finally {
+                uploading = false
+            }
+        }
     }
 
     // ---------- historie a oblíbené ----------

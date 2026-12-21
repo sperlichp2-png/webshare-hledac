@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -272,6 +273,7 @@ private val TABS = listOf(
     Tab("Hledat", Icons.Filled.Search),
     Tab("Žebříčky", Icons.Filled.Star),
     Tab("Oblíbené", Icons.Filled.Favorite),
+    Tab("Soubory", Icons.Filled.List),
     Tab("Účet", Icons.Filled.Person),
 )
 
@@ -356,6 +358,7 @@ fun App(vm: MainViewModel) {
             }
             1 -> ChartsScreen(vm) { chartDetail = it }
             2 -> FavoritesScreen(vm) { detail = it }
+            3 -> MyFilesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
         }
     }

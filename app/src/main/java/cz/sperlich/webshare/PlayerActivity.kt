@@ -125,6 +125,8 @@ class PlayerActivity : ComponentActivity() {
     private var inPip = false
     private var isTv = false
     private var retries = 0
+    private var everReady = false
+    private var errorShown = false
     private var pendingStart: Long? = null
     private var topSuppressed = false
     private var lastBack = 0L
@@ -576,6 +578,14 @@ class PlayerActivity : ComponentActivity() {
      * šipka vlevo/vpravo přetočí o 10 s, tlačítka přehrávání fungují vždy.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Stop na ovladači: film úplně vypnout a vrátit se do menu (pozice se uloží).
+        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                savePosition()
+                finish()
+            }
+            return true
+        }
         // Tlačítko mikrofonu na ovladači: poslouchat přes telefon s otevřenou appkou.
         if (isTv && event.keyCode in setOf(KeyEvent.KEYCODE_SEARCH, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST)) {
             if (event.action == KeyEvent.ACTION_DOWN) phoneVoice()
@@ -756,6 +766,7 @@ class PlayerActivity : ComponentActivity() {
                     }, 1500L * retries)
                     return
                 }
+                errorShown = true
                 AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Přehrávání selhalo")
                     .setMessage(
@@ -768,7 +779,15 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) retries = 0
+                if (state == Player.STATE_READY) {
+                    retries = 0
+                    everReady = true
+                }
+                // Stop z oznámení / sluchátek / telefonu: zavřít přehrávač.
+                if (state == Player.STATE_IDLE && everReady && !errorShown && retries == 0 && !isFinishing) {
+                    savePosition()
+                    finish()
+                }
                 if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
                     positions.edit().remove(ident).apply()
                     WatchStore.remove(this@PlayerActivity, ident)
