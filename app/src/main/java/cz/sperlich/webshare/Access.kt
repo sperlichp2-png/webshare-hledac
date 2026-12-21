@@ -266,11 +266,11 @@ fun AccessScreen() {
                 if (Access.state == Access.State.OFFLINE)
                     "📶 Přístup teď nejde ověřit – připoj se k internetu a zkus to znovu."
                 else if (Access.requestStatus == "pending")
-                    "⏳ Žádost je odeslaná. Čeká na schválení – pak klepni na Zkontrolovat znovu."
+                    "⏳ Žádost je odeslaná. Schválení může trvat až 20 minut – pak klepni na Zkontrolovat znovu."
                 else if (Access.requestStatus == "denied")
                     "⛔ Žádost byla zamítnuta."
                 else if (Access.server.isNotEmpty())
-                    "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a odešli žádost."
+                    "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a odešli žádost. Schválení může trvat až 20 minut."
                 else "🔒 Tohle zařízení zatím nemá přístup.\nNapiš své jméno a pošli zprávu autorovi appky.",
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )
