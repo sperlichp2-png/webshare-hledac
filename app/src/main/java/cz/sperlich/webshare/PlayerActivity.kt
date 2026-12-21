@@ -1270,7 +1270,7 @@ class PlayerActivity : ComponentActivity() {
         val pos = p.currentPosition
         val dur = p.duration
         val edit = positions.edit()
-        val unfinished = pos > 30_000 && (dur <= 0 || pos < dur - 120_000)
+        val unfinished = watchUnfinished(pos, dur)
         if (unfinished) edit.putLong(ident, pos) else edit.remove(ident)
         edit.apply()
         // Pokračovat v přehrávání (bez obsahu pro dospělé a bez hudby).

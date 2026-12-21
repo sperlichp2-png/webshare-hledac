@@ -112,11 +112,12 @@ object Cast {
         val ctx = appCtx ?: return
         if (m.ident.isEmpty() || m.adult || m.isAudio) return
         val now = System.currentTimeMillis()
-        val nearEnd = dur > 0 && pos >= dur - 120_000
+        val unfinished = watchUnfinished(pos, dur)
+        val nearEnd = dur > 0 && pos > 0 && !unfinished && pos > dur / 2
         if (!nearEnd && now - lastRecord < 10_000) return
         lastRecord = now
         val pozice = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
-        if (pos > 30_000 && !nearEnd) {
+        if (unfinished) {
             pozice.putLong(m.ident, pos).apply()
             WatchStore.upsert(
                 ctx,

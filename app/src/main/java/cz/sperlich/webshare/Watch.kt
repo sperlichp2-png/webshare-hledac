@@ -78,6 +78,15 @@ data class Watch(
     val progress: Float get() = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
 }
 
+/** Za rozkoukané se počítá od ~30 s a končí těsně před koncem (u krátkých videí jen pár sekund, u filmů max. 2 min). */
+fun watchUnfinished(pos: Long, dur: Long): Boolean {
+    val start = if (dur > 0) minOf(30_000L, dur / 10) else 30_000L
+    if (pos <= start) return false
+    if (dur <= 0) return true
+    val tail = (dur / 20).coerceIn(10_000L, 120_000L)
+    return pos < dur - tail
+}
+
 object WatchStore {
     private const val KEY = "rozkoukane"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE)
