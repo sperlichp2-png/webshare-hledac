@@ -37,3 +37,19 @@ APK se sestaví automaticky po každé změně (GitHub Actions).
 Stáhni `PvSCinema-X.Y.Z.apk` z poslední verze v sekci **Releases** (číslo v názvu = verze appky, najdeš ji i v Účtu a na obrazovce v TV) a nainstaluj ji.
 Novější verze jde nainstalovat přes starší, protože APK se pokaždé podepisuje stejným klíčem `app/stabilni.keystore`.
 Klíč je veřejně v repozitáři, takže slouží jen pro tuhle osobní aplikaci.
+
+## Přístup jen pro povolená zařízení
+Seznam je v souboru `pristup.json`:
+```json
+{
+  "enabled": true,
+  "devices": [
+    { "code": "7F3A-91C2", "name": "Pavel – telefon" }
+  ]
+}
+```
+- `enabled: false` = kontrola vypnutá, appka funguje všude.
+- Nové zařízení: appka ukáže formulář (přezdívka + kód zařízení) a žádost se pošle zprávou. Řádek s kódem přidej do `devices`.
+- Zablokování: smaž řádek (nebo přidej `"blocked": true`). Projeví se při dalším spuštění appky.
+- Bez internetu appka pustí zařízení ověřené v posledních 7 dnech.
+- Soubor je veřejný – piš přezdívky, ne celá jména.

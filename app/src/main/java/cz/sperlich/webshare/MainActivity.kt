@@ -227,6 +227,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Access.quickStart(this)
+        lifecycleScope.launch { Access.check(this@MainActivity) }
         Cast.init(this)
         if (isTvDevice(this)) TvReceiverService.start(this)
         if (savedInstanceState == null) handleIntent(intent)
@@ -279,6 +281,10 @@ private val TABS = listOf(
 
 @Composable
 fun App(vm: MainViewModel) {
+    if (Access.state != Access.State.ALLOWED) {
+        AccessScreen()
+        return
+    }
     if (!vm.loggedIn) {
         LoginScreen(vm)
         return
@@ -1062,6 +1068,32 @@ fun AccountScreen(vm: MainViewModel) {
             )
             if (textDialog) SendTextDialog { textDialog = false }
         }
+
+        HorizontalDivider()
+        SectionTitle("Přístup do appky")
+        val code = remember { Access.deviceCode(ctx) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Kód tohoto zařízení", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = cs.primary,
+                )
+            }
+            TextButton(onClick = {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("kód", code))
+                Toast.makeText(ctx, "Kód $code zkopírován", Toast.LENGTH_SHORT).show()
+            }) { Text("Kopírovat") }
+        }
+        Text(
+            when {
+                !Access.enabled -> "Kontrola přístupu je zatím vypnutá – appka funguje všude."
+                Access.myName != null -> "✔ Povoleno jako „${Access.myName}“"
+                else -> "Toto zařízení není v seznamu povolených."
+            },
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+        )
 
         HorizontalDivider()
         SectionTitle("Aktualizace")
