@@ -1045,6 +1045,10 @@ fun AccountScreen(vm: MainViewModel) {
         }
 
         HorizontalDivider()
+        SectionTitle("Titulky (OpenSubtitles)")
+        OpenSubtitlesSettings()
+
+        HorizontalDivider()
         SectionTitle("Televize")
         val ctx = LocalContext.current
         val scope = rememberCoroutineScope()

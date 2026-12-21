@@ -36,6 +36,19 @@ class Storage(ctx: Context) {
             secure.edit().putString("tmdb_key", v).apply()
         }
 
+    var osKey: String
+        get() = secure.getString("os_key", "") ?: ""
+        set(v) { secure.edit().putString("os_key", v).apply() }
+    var osUser: String
+        get() = secure.getString("os_user", "") ?: ""
+        set(v) { secure.edit().putString("os_user", v).apply() }
+    var osPass: String
+        get() = secure.getString("os_pass", "") ?: ""
+        set(v) { secure.edit().putString("os_pass", v).apply() }
+    var osLangs: String
+        get() = secure.getString("os_langs", "cs,sk") ?: "cs,sk"
+        set(v) { secure.edit().putString("os_langs", v).apply() }
+
     /** Klíč správce k serveru se žádostmi o přístup (jen na zařízení správce). */
     var adminKey: String
         get() = secure.getString("admin_key", "") ?: ""

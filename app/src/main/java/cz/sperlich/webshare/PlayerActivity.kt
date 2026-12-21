@@ -1077,6 +1077,7 @@ class PlayerActivity : ComponentActivity() {
         val names = mutableListOf("Vypnuto")
         names.addAll(tracks.mapIndexed { i, t -> trackName(t.group.getTrackFormat(t.index), i, false) })
         names.add("🔎 Hledat české titulky na Webshare…")
+        names.add("🌐 Hledat na OpenSubtitles…")
         names.add("🔠 Velikost titulků…")
         names.add("🌓 Tmavé pozadí pod titulky: " + if (prefs.getBoolean("pozadi_titulku", false)) "zapnuto" else "vypnuto")
         val selected = if (off) 0 else 1 + tracks.indexOfFirst { it.group.isTrackSelected(it.index) }
@@ -1099,7 +1100,8 @@ class PlayerActivity : ComponentActivity() {
                         flash("Titulky: ${names[which]}")
                     }
                     which == tracks.size + 1 -> searchSubtitles()
-                    which == tracks.size + 2 -> sizeDialog()
+                    which == tracks.size + 2 -> searchOpenSubtitles()
+                    which == tracks.size + 3 -> sizeDialog()
                     else -> {
                         val on = !prefs.getBoolean("pozadi_titulku", false)
                         prefs.edit().putBoolean("pozadi_titulku", on).apply()
@@ -1150,6 +1152,67 @@ class PlayerActivity : ComponentActivity() {
                     .show()
             } catch (e: WebshareException) {
                 flash(e.message ?: "Hledání selhalo")
+            }
+        }
+    }
+
+    private fun searchOpenSubtitles() {
+        val videoName = intent.getStringExtra(EXTRA_NAME) ?: title
+        flash("Hledám na OpenSubtitles…")
+        lifecycleScope.launch {
+            try {
+                val found = OpenSubtitles.search(this@PlayerActivity, videoName, query)
+                if (found.isEmpty()) {
+                    flash("Na OpenSubtitles jsem titulky nenašel")
+                    return@launch
+                }
+                dialog()
+                    .setTitle("Titulky z OpenSubtitles.org")
+                    .setItems(found.map { "[${it.lang.uppercase()}] ${it.name}  (shoda ${it.score} %)" }.toTypedArray()) { _, which ->
+                        loadOpenSubtitle(found[which])
+                    }
+                    .setNegativeButton("Zavřít", null)
+                    .show()
+            } catch (e: OpenSubtitles.OsException) {
+                flash(e.message ?: "OpenSubtitles: hledání selhalo")
+            } catch (e: Exception) {
+                flash("OpenSubtitles: hledání selhalo")
+            }
+        }
+    }
+
+    private fun loadOpenSubtitle(sub: OpenSubtitles.Sub) {
+        flash("Stahuji titulky…")
+        lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val text = decodeSubs(OpenSubtitles.download(this@PlayerActivity, sub.fileId))
+                    File(cacheDir, "titulky_os_${sub.fileId}.srt").apply { writeText(text, Charsets.UTF_8) }
+                }
+                extraSubs.add(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+                        .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                        .setLanguage(sub.lang.ifEmpty { "cs" })
+                        .setLabel("OpenSubtitles ${sub.lang.uppercase()}".trim())
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                )
+                val p = player ?: return@launch
+                val pos = p.currentPosition
+                val playing = p.playWhenReady
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setPreferredTextLanguage(sub.lang.ifEmpty { "cs" })
+                    .build()
+                p.setMediaItem(buildMediaItem(), pos)
+                p.prepare()
+                p.playWhenReady = playing
+                flash("Titulky načteny ✔ (OpenSubtitles.org)")
+            } catch (e: OpenSubtitles.OsException) {
+                flash(e.message ?: "Titulky se nepodařilo stáhnout")
+            } catch (e: Exception) {
+                flash("Titulky se nepodařilo načíst")
             }
         }
     }

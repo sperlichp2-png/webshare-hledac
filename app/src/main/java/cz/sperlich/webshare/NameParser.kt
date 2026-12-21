@@ -74,7 +74,7 @@ object NameParser {
     fun stripDiacritics(s: String): String =
         Normalizer.normalize(s, Normalizer.Form.NFD).replace(MARKS, "")
 
-    private fun tokens(s: String): Set<String> =
+    fun tokens(s: String): Set<String> =
         stripDiacritics(s).lowercase().split(NON_WORD).filter { it.isNotEmpty() }.toSet()
 
     private fun spaced(name: String) = name.replace('.', ' ').replace('_', ' ')

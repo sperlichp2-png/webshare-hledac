@@ -363,6 +363,8 @@ suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): S
         .put("wsToken", vm.store.token)
         .put("wsUser", vm.store.username)
         .put("tmdbKey", vm.tmdbKey)
+        .put("osKey", vm.store.osKey)
+        .put("osLangs", vm.store.osLangs)
         .put("theme", vm.themeMode)
         .put("dynamic", vm.dynamicColor)
         .put("adult", vm.showAdult)

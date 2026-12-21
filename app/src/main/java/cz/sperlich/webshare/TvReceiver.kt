@@ -312,6 +312,8 @@ class TvReceiverService : Service() {
             val token = j.optString("wsToken")
             if (token.isNotEmpty()) st.saveLogin(j.optString("wsUser"), token)
             j.optString("tmdbKey").takeIf { it.isNotEmpty() }?.let { st.tmdbKey = it }
+            j.optString("osKey").takeIf { it.isNotEmpty() }?.let { st.osKey = it }
+            j.optString("osLangs").takeIf { it.isNotEmpty() }?.let { st.osLangs = it }
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
             if (j.has("adult")) st.showAdult = j.optBoolean("adult")
