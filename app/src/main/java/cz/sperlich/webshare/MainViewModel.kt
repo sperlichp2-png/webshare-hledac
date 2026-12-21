@@ -488,7 +488,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadMy()
     }
 
-    fun setMySort(s: String) {
+    fun changeMySort(s: String) {
         mySort = s
         loadMy()
     }

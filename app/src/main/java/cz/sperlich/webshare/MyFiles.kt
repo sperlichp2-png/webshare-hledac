@@ -111,7 +111,7 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                         sorts.forEach { (k, label) ->
                             DropdownMenuItem(
                                 text = { Text(label) },
-                                onClick = { close(); vm.setMySort(k) },
+                                onClick = { close(); vm.changeMySort(k) },
                                 trailingIcon = { if (vm.mySort == k) Icon(Icons.Filled.Check, null) },
                             )
                         }
