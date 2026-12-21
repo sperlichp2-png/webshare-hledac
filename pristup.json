@@ -1,5 +1,5 @@
 {
-  "enabled": false,
-  "owners": [],
+  "enabled": true,
+  "owners": ["fc20ffe7290fe43c02f7ec298ae3c76d974f8238d645f739400dcd061a6c3715"],
   "devices": []
 }
