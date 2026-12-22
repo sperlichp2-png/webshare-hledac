@@ -403,8 +403,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val q = normTitle(title)
             return api.search(title, "video", "", 40, 0).files.map { Item.of(it) }.count { i ->
                 i.isVideo && !NameParser.isTrailer(i.f.name, i.f.size) &&
-                    (if (t.type == "tv") i.isSeries else !i.isSeries || i.episode == null) &&
-                    normTitle(i.title).let { x -> x.contains(q) || (q.contains(x) && x.length > 2) }
+                    if (t.type == "tv") {
+                        i.isSeries && normTitle(i.title).let { x -> x.contains(q) || (q.contains(x) && x.length > 2) }
+                    } else {
+                        SeriesFinder.movieMatches(i.f.name, listOf(t.title, t.original), t.year)
+                    }
             }
         }
         val a = count(t.title)

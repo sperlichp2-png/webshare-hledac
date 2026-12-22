@@ -33,6 +33,27 @@ object SeriesFinder {
         return titles.any { val t = normTitle(it); t.length >= 2 && f.startsWith(" $t ") }
     }
 
+    private val ROMAN = setOf("ii", "iii", "iv", "v", "vi", "vii", "viii", "ix")
+    private val YEARS = Regex("(?<![0-9])(19[0-9]{2}|20[0-9]{2})(?![0-9])")
+
+    /** Film jako v Kodi: celý název musí být v souboru, nejde o pokračování ani díl a sedí rok (±2). */
+    fun movieMatches(fileName: String, titles: List<String>, year: String): Boolean {
+        if (NameParser.episode(fileName) != null) return false
+        val f = " " + normTitle(fileName.substringBeforeLast('.')) + " "
+        return titles.any { title ->
+            val t = normTitle(title)
+            val at = if (t.length < 2) -1 else f.indexOf(" $t ")
+            if (at < 0) return@any false
+            val rest = f.substring(at + t.length + 2)
+            val next = rest.substringBefore(' ')
+            val sequel = !t.last().isDigit() && (next in ROMAN || (next.length == 1 && next[0] in '2'..'9'))
+            val y = year.toIntOrNull()
+            // Rok se hledá mimo samotný název („2012“, „1917“).
+            val years = YEARS.findAll(f.substring(0, at) + " " + rest).map { it.value.toInt() }.toList()
+            !sequel && (y == null || years.isEmpty() || years.any { kotlin.math.abs(it - y) <= 2 })
+        }
+    }
+
     /** null = TMDB seriál nezná nebo na Webshare k němu nic není (použije se obyčejné hledání). */
     suspend fun load(vm: MainViewModel, tmdbId: Int?, name: String): Show? {
         if (vm.tmdbKey.isBlank()) return null

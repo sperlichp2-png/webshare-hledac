@@ -12,8 +12,8 @@ android {
         applicationId 'cz.sperlich.webshare'
         minSdk 24
         targetSdk 34
-        versionCode 47
-        versionName '1.27.0'
+        versionCode 48
+        versionName '1.27.1'
     }
 
     // Stálý podpisový klíč – každá nová verze z GitHubu jde nainstalovat přes starou (bez odinstalace).

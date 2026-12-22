@@ -223,6 +223,8 @@ data class VersionsRequest(
     val series: Boolean,
     val autoPlay: String? = null,
     val tmdbId: Int? = null,
+    val titles: List<String> = emptyList(),
+    val year: String = "",
 )
 
 private val versionOrder = compareBy<Version>(
@@ -247,7 +249,25 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 
     // 1) Když přicházíme ze žebříčku, nejdřív vyhledat soubory na Webshare.
     LaunchedEffect(req) {
-        if (items == null && req.query != null) {
+        if (items == null && req.query != null && req.tmdbId != null && !req.series) {
+            // Film ze žebříčku: hledat český i původní název a nechat jen soubory, které k filmu opravdu patří.
+            try {
+                items = withContext(Dispatchers.IO) {
+                    val queries = (listOf(req.query) + req.titles).filter { it.isNotBlank() }.distinct()
+                    queries.flatMapIndexed { i, q ->
+                        val a = vm.api.search(q, "video", "", 100, 0).files
+                        a + if (i == 0 && a.size >= 100) vm.api.search(q, "video", "", 100, 100).files else emptyList()
+                    }.distinctBy { it.ident }
+                        .filter { SeriesFinder.movieMatches(it.name, queries, req.year) }
+                        .map { Item.of(it) }
+                        .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
+                        .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
+                }
+            } catch (e: WebshareException) {
+                error = e.message
+                items = emptyList()
+            }
+        } else if (items == null && req.query != null) {
             try {
                 val found = withContext(Dispatchers.IO) {
                     val a = vm.api.search(req.query, "video", "", 100, 0).files

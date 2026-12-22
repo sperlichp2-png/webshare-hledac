@@ -404,7 +404,7 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onFind: (VersionsRequest
             Button(
                 onClick = {
                     onClose()
-                    onFind(VersionsRequest(shown, null, item.title, series, tmdbId = item.id))
+                    onFind(VersionsRequest(shown, null, item.title, series, tmdbId = item.id, titles = listOf(item.title, item.original), year = item.year))
                 },
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = MaterialTheme.shapes.medium,
@@ -413,7 +413,7 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onFind: (VersionsRequest
                 FilledTonalButton(
                     onClick = {
                         onClose()
-                        onFind(VersionsRequest(item.original, null, item.original, series, tmdbId = item.id))
+                        onFind(VersionsRequest(item.original, null, item.original, series, tmdbId = item.id, titles = listOf(item.title, item.original), year = item.year))
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Hledat jako „${item.original}“", maxLines = 1, overflow = TextOverflow.Ellipsis) }
