@@ -127,6 +127,14 @@ object Access {
         return st.isNotEmpty()
     }
 
+    /** Vlastní přezdívka, kterou si správce dal k zařízení (jen v telefonu správce). */
+    fun alias(ctx: Context, code: String): String = prefs(ctx).getString("alias_$code", "") ?: ""
+
+    fun setAlias(ctx: Context, code: String, value: String) {
+        val v = value.trim().take(40)
+        prefs(ctx).edit().apply { if (v.isEmpty()) remove("alias_$code") else putString("alias_$code", v) }.apply()
+    }
+
     class Req(val code: String, val name: String, val device: String, val status: String, val ts: Long)
 
     /** Seznam žádostí (správce). null = chyba/špatný klíč. */
@@ -389,6 +397,34 @@ fun AdminRequests() {
     var items by remember { mutableStateOf<List<Access.Req>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Access.Req?>(null) }
+    var aliasField by remember { mutableStateOf("") }
+    var aliasVersion by remember { mutableStateOf(0) }
+
+    editing?.let { r ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Moje přezdívka") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${r.code} · uvedeno: ${r.name.ifEmpty { "(bez jména)" }}", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = aliasField, onValueChange = { aliasField = it.take(40) }, singleLine = true,
+                        label = { Text("Kdo to je") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                    onClick = { Access.setAlias(ctx, r.code, aliasField); aliasVersion++; editing = null },
+                ) { Text("Uložit") }
+            },
+            dismissButton = {
+                TextButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = { editing = null }) { Text("Zrušit") }
+            },
+        )
+    }
 
     fun load() {
         if (key.isEmpty()) return
@@ -450,7 +486,18 @@ fun AdminRequests() {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(r.name.ifEmpty { "(bez jména)" }, fontWeight = FontWeight.Bold)
+                    val alias = remember(r.code, aliasVersion) { Access.alias(ctx, r.code) }
+                    Text(alias.ifEmpty { r.name.ifEmpty { "(bez jména)" } }, fontWeight = FontWeight.Bold)
+                    if (alias.isNotEmpty()) {
+                        Text(
+                            "Uvedeno v žádosti: ${r.name.ifEmpty { "(bez jména)" }}",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                        onClick = { aliasField = alias; editing = r },
+                    ) { Text(if (alias.isEmpty()) "✏️ Přidat přezdívku" else "✏️ Upravit přezdívku") }
                     Text(
                         "${r.code} · ${r.device}",
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,

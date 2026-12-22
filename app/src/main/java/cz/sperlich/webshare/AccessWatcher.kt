@@ -37,7 +37,7 @@ class AccessWatchWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
             ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val names = fresh.joinToString(", ") { it.name.ifEmpty { it.code } }
+        val names = fresh.joinToString(", ") { r -> Access.alias(ctx, r.code).ifEmpty { r.name.ifEmpty { r.code } } }
         val n = NotificationCompat.Builder(ctx, "zadosti")
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentTitle(if (fresh.size == 1) "Nová žádost o přístup" else "Nové žádosti o přístup (${fresh.size})")
