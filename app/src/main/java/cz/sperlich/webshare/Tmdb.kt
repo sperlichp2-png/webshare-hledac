@@ -198,12 +198,13 @@ class Tmdb(private val key: String) {
         return TvInfo(name.ifEmpty { titles.first() }, titles.toList(), seasons)
     }
 
-    fun episodeNames(id: Int, season: Int): Map<Int, String> {
+    /** Díly série: číslo → (český název, adresa obrázku). */
+    fun episodes(id: Int, season: Int): Map<Int, Pair<String, String>> {
         val arr = get("tv/$id/season/$season", emptyMap()).optJSONArray("episodes") ?: return emptyMap()
-        val out = HashMap<Int, String>()
+        val out = HashMap<Int, Pair<String, String>>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out[o.optInt("episode_number")] = o.str("name")
+            out[o.optInt("episode_number")] = o.str("name") to img(o.str("still_path"), "w300")
         }
         return out
     }

@@ -1038,6 +1038,12 @@ fun AccountScreen(vm: MainViewModel) {
         HorizontalDivider()
         SectionTitle("Titulky")
         SubtitleSettings()
+        val playerPrefs = LocalContext.current.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
+        var autoNext by remember { mutableStateOf(playerPrefs.getBoolean("dalsi_dil", true)) }
+        SettingSwitch("Automaticky další díl", "Po skončení dílu seriálu se za 10 s spustí následující", autoNext) {
+            autoNext = it
+            playerPrefs.edit().putBoolean("dalsi_dil", it).apply()
+        }
 
         HorizontalDivider()
         SectionTitle("Hledání")

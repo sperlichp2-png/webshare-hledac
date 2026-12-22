@@ -119,6 +119,9 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var hint: TextView
 
     private var ident = ""
+    private var titleView: TextView? = null
+    private var nextDialog: AlertDialog? = null
+    private var nextTicker: Runnable? = null
     private var title = ""
     private var query = ""
     private var isAudio = false
@@ -340,6 +343,7 @@ class PlayerActivity : ComponentActivity() {
             setOnClickListener { finish() }
         }
         val titleView = TextView(this).apply {
+            this@PlayerActivity.titleView = this
             text = title
             setTextColor(Color.WHITE)
             textSize = 17f
@@ -792,6 +796,7 @@ class PlayerActivity : ComponentActivity() {
                     positions.edit().remove(ident).apply()
                     WatchStore.remove(this@PlayerActivity, ident)
                 }
+                if (state == Player.STATE_ENDED) offerNextEpisode()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
@@ -820,6 +825,93 @@ class PlayerActivity : ComponentActivity() {
 
         if (!recreated && savedInstanceState == null && saved > 0) {
             Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------------- automatické pokračování na další díl ----------------
+    private fun offerNextEpisode() {
+        if (isAudio || inPip || !prefs.getBoolean("dalsi_dil", true)) return
+        val name = intent.getStringExtra(EXTRA_NAME) ?: return
+        if (NameParser.episode(name) == null) return
+        val endedIdent = ident
+        val store = Storage(this)
+        val api = WebshareApi(store.token, store.deviceUuid)
+        flash("Hledám další díl…")
+        lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) { NextEpisode.find(api, name, store.showAdult) }
+            if (isFinishing || ident != endedIdent || player?.playbackState != Player.STATE_ENDED) return@launch
+            if (next == null) {
+                flash("Další díl jsem na Webshare nenašel")
+                return@launch
+            }
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+            showNextDialog(api, next)
+        }
+    }
+
+    private fun cancelNext() {
+        nextTicker?.let { ui.removeCallbacks(it) }
+        nextTicker = null
+        nextDialog?.dismiss()
+        nextDialog = null
+    }
+
+    private fun showNextDialog(api: WebshareApi, next: Item) {
+        cancelNext()
+        var left = 10
+        val ep = next.episode?.let { "S%02dE%02d".format(it.first, it.second) } ?: ""
+        val d = dialog()
+            .setTitle("Další díl $ep")
+            .setMessage("${next.f.name}\n\nSpustí se za $left s")
+            .setPositiveButton("▶ Přehrát hned") { _, _ -> cancelNext(); playNext(api, next) }
+            .setNegativeButton("Zrušit") { _, _ -> cancelNext() }
+            .setOnCancelListener { cancelNext() }
+            .show()
+        nextDialog = d
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+        val tick = object : Runnable {
+            override fun run() {
+                left--
+                if (left <= 0) {
+                    cancelNext()
+                    playNext(api, next)
+                } else {
+                    d.setMessage("${next.f.name}\n\nSpustí se za $left s")
+                    ui.postDelayed(this, 1000)
+                }
+            }
+        }
+        nextTicker = tick
+        ui.postDelayed(tick, 1000)
+    }
+
+    private fun playNext(api: WebshareApi, next: Item) {
+        flash("Načítám další díl…")
+        lifecycleScope.launch {
+            try {
+                val link = withContext(Dispatchers.IO) { api.fileLink(next.f.ident, "video_stream") }
+                val p = player ?: return@launch
+                val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+                val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
+                setIntent(playerIntent(this@PlayerActivity, next, link, next.title + ep).putExtra(EXTRA_TV, wasTv))
+                mediaUrl = link
+                ident = next.f.ident
+                title = next.title + ep
+                query = title
+                titleView?.text = title
+                extraSubs.clear()
+                retries = 0
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .clearOverrides()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+                p.setMediaItem(buildMediaItem(), positions.getLong(ident, 0L))
+                p.prepare()
+                p.play()
+                flash(title)
+            } catch (e: WebshareException) {
+                flash(e.message ?: "Další díl se nepodařilo načíst")
+            }
         }
     }
 
@@ -1365,6 +1457,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        cancelNext()
         savePosition()
         player?.pause()
         if (inPip) finish() // okno obrazu v obraze bylo zavřeno

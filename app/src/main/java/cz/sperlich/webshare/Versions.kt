@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -534,13 +535,13 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }.orEmpty()
     }
 
-    var epNames by remember(req) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var epInfo by remember(req) { mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()) }
     LaunchedEffect(show, current) {
-        epNames = emptyMap()
+        epInfo = emptyMap()
         val sh = show ?: return@LaunchedEffect
         val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
-        epNames = withContext(Dispatchers.IO) {
-            try { Tmdb(vm.tmdbKey).episodeNames(sh.id, sn) } catch (e: TmdbException) { emptyMap() }
+        epInfo = withContext(Dispatchers.IO) {
+            try { Tmdb(vm.tmdbKey).episodes(sh.id, sn) } catch (e: TmdbException) { emptyMap() }
         }
     }
 
@@ -619,7 +620,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                             }
                             episodes.forEach { (ep, files) ->
                                 item(key = "e$ep") {
-                                    EpisodeRow("S%02dE%02d".format(current ?: 0, ep), epNames[ep]?.ifEmpty { null } ?: "Díl $ep", files) {
+                                    EpisodeRow("S%02dE%02d".format(current ?: 0, ep), epInfo[ep]?.first?.ifEmpty { null } ?: "Díl $ep", files, epInfo[ep]?.second.orEmpty()) {
                                         onPickEpisode(
                                             VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)
                                         )
@@ -635,17 +636,31 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
 }
 
 @Composable
-private fun EpisodeRow(badge: String, title: String, files: List<Item>, onClick: () -> Unit) {
+private fun EpisodeRow(badge: String, title: String, files: List<Item>, still: String = "", onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Obrázek dílu (z TMDB, jinak náhled z Webshare), aby si šlo vybrat i podle obrázku.
+        val picture = still.ifEmpty { files.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() }
         Box(
-            Modifier.background(cs.tertiary, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(badge, color = cs.onTertiary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            Modifier.width(128.dp).height(72.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest),
+        ) {
+            if (picture.isNotEmpty()) {
+                coil.compose.AsyncImage(
+                    model = picture, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Text(
+                badge, color = cs.onTertiary, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                    .background(cs.tertiary, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp),
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
