@@ -318,7 +318,7 @@ fun TmdbKeySetup(vm: MainViewModel) {
                             "• na themoviedb.org: přihlásit se → Nastavení → API → „Klíč API“ (nebo „Read Access Token“)",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(
+                    TvOutlinedTextField(
                         value = key, onValueChange = { key = it },
                         label = { Text("TMDB API klíč") }, singleLine = true,
                         shape = MaterialTheme.shapes.small,
@@ -350,6 +350,7 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onFind: (VersionsRequest
     val cs = MaterialTheme.colorScheme
     val series = item.type == "tv"
     ModalBottomSheet(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = cs.surfaceContainerLow,

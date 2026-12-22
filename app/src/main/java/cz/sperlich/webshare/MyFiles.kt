@@ -184,11 +184,12 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
         var name by remember { mutableStateOf("") }
         var private by remember { mutableStateOf(true) }
         AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { newFolder = false },
             title = { Text("📁 Nová složka na Webshare") },
             text = {
                 Column {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Název složky") })
+                    TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Název složky") })
                     SettingSwitch("Soukromá", "Uvidíš ji jen ty", private) { private = it }
                 }
             },
@@ -205,6 +206,7 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
     // ---- smazání ----
     toDelete?.let { (ident, name) ->
         AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { toDelete = null },
             title = { Text("Smazat z Webshare?") },
             text = { Text("„$name“ se smaže z tvého účtu na Webshare.") },
@@ -236,11 +238,12 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
         var name by remember(uri) { mutableStateOf(initialName) }
         var private by remember(uri) { mutableStateOf(true) }
         AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { pickedUri = null },
             title = { Text("⬆️ Nahrát na Webshare") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Název souboru") })
+                    TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Název souboru") })
                     Text(
                         "Velikost: " + (if (size > 0) humanSize(size) else "neznámá") + " · složka: Webshare${vm.myPath.trimEnd('/')}",
                         style = MaterialTheme.typography.bodySmall,

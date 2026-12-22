@@ -294,7 +294,7 @@ fun AccessScreen() {
                         color = cs.primary, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                     )
                     if (!isTv) {
-                        OutlinedTextField(
+                        TvOutlinedTextField(
                             value = name, onValueChange = { name = it.take(40) }, singleLine = true,
                             label = { Text("Přezdívka nebo jméno") },
                             placeholder = { Text("např. Zuzka") },
@@ -403,12 +403,13 @@ fun AdminRequests() {
 
     editing?.let { r ->
         androidx.compose.material3.AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { editing = null },
             title = { Text("Moje přezdívka") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${r.code} · uvedeno: ${r.name.ifEmpty { "(bez jména)" }}", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
+                    TvOutlinedTextField(
                         value = aliasField, onValueChange = { aliasField = it.take(40) }, singleLine = true,
                         label = { Text("Kdo to je") }, modifier = Modifier.fillMaxWidth(),
                     )
@@ -455,7 +456,7 @@ fun AdminRequests() {
                 "Zadej klíč správce (ten, který sis nastavil v Cloudflare jako KLIC). Zůstane jen v tomto zařízení.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
-            OutlinedTextField(
+            TvOutlinedTextField(
                 value = keyField, onValueChange = { keyField = it.trim() }, singleLine = true,
                 label = { Text("Klíč správce") }, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),

@@ -338,7 +338,7 @@ fun DropChip(
                 Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(modifier = Modifier.tvFocusFrame(), expanded = open, onDismissRequest = { open = false }) {
             menu { open = false }
         }
     }
@@ -349,6 +349,8 @@ fun DropChip(
 fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val tv = remember { isTvDevice(ctx) } // na televizi kreslí rámeček tvFocusFrame()
     // Kontrastní rámeček (světlý v tmavém motivu, tmavý ve světlém) je vidět i na vybrané dlaždici
     // s barevným pozadím; zvýrazněný prvek se navíc mírně zvětší.
     this.onFocusChanged { focused = it.hasFocus }
@@ -358,7 +360,7 @@ fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape): Modifier = co
             scaleY = sc
         }
         .then(
-            if (focused) Modifier.border(3.dp, cs.inverseSurface, shape).padding(1.5.dp).border(2.dp, cs.primary, shape)
+            if (focused && !tv) Modifier.border(3.dp, cs.inverseSurface, shape).padding(1.5.dp).border(2.dp, cs.primary, shape)
             else Modifier
         )
 }

@@ -254,7 +254,12 @@ class PlayerActivity : ComponentActivity() {
     // ---------------- rozhraní ----------------
     private fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
-        setTextColor(Color.WHITE)
+        setTextColor(
+            android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(Color.BLACK, Color.WHITE),
+            )
+        )
         textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
         textSize = 13f
@@ -265,8 +270,8 @@ class PlayerActivity : ComponentActivity() {
         background = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(Color.rgb(27, 95, 191))
-                setStroke(dp(2), Color.WHITE)
+                setColor(Color.rgb(255, 214, 0))
+                setStroke(dp(3), Color.WHITE)
             })
             addState(intArrayOf(), GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()

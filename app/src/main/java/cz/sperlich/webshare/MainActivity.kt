@@ -242,7 +242,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) {
                     App(vm)
                 }
             }
@@ -478,14 +478,14 @@ fun LoginScreen(vm: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
+                    TvOutlinedTextField(
                         value = user, onValueChange = { user = it },
                         label = { Text("Uživatel nebo e-mail") }, singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    TvOutlinedTextField(
                         value = pass, onValueChange = { pass = it },
                         label = { Text("Heslo") }, singleLine = true,
                         shape = MaterialTheme.shapes.small,
@@ -560,7 +560,7 @@ fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit, onVoiceTv: (() -> Unit)
             .padding(top = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextField(
+        TvTextField(
             value = vm.query,
             onValueChange = { vm.query = it },
             modifier = Modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(28.dp)).focusRequester(requester),
@@ -576,7 +576,7 @@ fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit, onVoiceTv: (() -> Unit)
                     var micMenu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { micMenu = true }) { Text("🎤", fontSize = 20.sp) }
-                        DropdownMenu(expanded = micMenu, onDismissRequest = { micMenu = false }) {
+                        DropdownMenu(modifier = Modifier.tvFocusFrame(), expanded = micMenu, onDismissRequest = { micMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("📱  Hlasem v telefonu") },
                                 onClick = { micMenu = false; onVoice() },
@@ -896,6 +896,7 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
     if (newFolder) NewFolderDialog(vm, onDone = { name -> if (name != null) folder = name; newFolder = false })
     if (confirmDelete) {
         AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { confirmDelete = false },
             title = { Text("Smazat složku „$folder“?") },
             text = { Text("Položky ze složky se nesmažou, přesunou se do Oblíbených bez složky.") },
@@ -915,10 +916,11 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
 fun NewFolderDialog(vm: MainViewModel, onDone: (String?) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = { onDone(null) },
         title = { Text("📁 Nová složka") },
         text = {
-            OutlinedTextField(
+            TvOutlinedTextField(
                 value = name, onValueChange = { name = it }, singleLine = true,
                 label = { Text("Název (např. Pohádky, Na víkend)") },
             )
@@ -1296,6 +1298,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
     }
 
     ModalBottomSheet(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = cs.surfaceContainerLow,

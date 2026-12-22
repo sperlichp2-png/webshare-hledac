@@ -145,21 +145,21 @@ fun OpenSubtitlesSettings() {
                 "(zdarma po registraci na opensubtitles.com → Consumers). Přihlášení je nepovinné, dává víc stažení denně.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        OutlinedTextField(
+        TvOutlinedTextField(
             value = key, onValueChange = { key = it.trim(); saved = false }, singleLine = true,
             label = { Text("API klíč") }, modifier = Modifier.fillMaxWidth(),
             visualTransformation = PasswordVisualTransformation(),
         )
-        OutlinedTextField(
+        TvOutlinedTextField(
             value = user, onValueChange = { user = it.trim(); saved = false }, singleLine = true,
             label = { Text("Uživatelské jméno (nepovinné)") }, modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
+        TvOutlinedTextField(
             value = pass, onValueChange = { pass = it; saved = false }, singleLine = true,
             label = { Text("Heslo (nepovinné)") }, modifier = Modifier.fillMaxWidth(),
             visualTransformation = PasswordVisualTransformation(),
         )
-        OutlinedTextField(
+        TvOutlinedTextField(
             value = langs, onValueChange = { langs = it; saved = false }, singleLine = true,
             label = { Text("Jazyky titulků (kódy, čárkou)") }, modifier = Modifier.fillMaxWidth(),
         )

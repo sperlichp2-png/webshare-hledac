@@ -214,6 +214,7 @@ fun ContinueSheet(vm: MainViewModel, onOpen: (Item) -> Unit, onClose: () -> Unit
     val ctx = LocalContext.current
     var edit by remember { mutableStateOf(false) }
     ModalBottomSheet(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -245,6 +246,7 @@ fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     ModalBottomSheet(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = cs.surfaceContainerLow,
@@ -285,6 +287,7 @@ fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
     }
     if (confirm) {
         AlertDialog(
+            modifier = Modifier.tvFocusFrame(),
             onDismissRequest = { confirm = false },
             title = { Text("Smazat celou historii?") },
             text = { Text("Všechna uložená hledání se odstraní.") },

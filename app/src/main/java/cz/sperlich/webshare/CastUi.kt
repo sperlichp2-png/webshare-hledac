@@ -67,6 +67,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
         }
     }
     AlertDialog(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onDismiss,
         title = { Text("📺 Pustit na televizi") },
         text = {
@@ -141,7 +142,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                 TextButton(onClick = { manual = true }) { Text("Zadat IP televize") }
             } else {
                 Column(horizontalAlignment = Alignment.End) {
-                    OutlinedTextField(
+                    TvOutlinedTextField(
                         value = ip, onValueChange = { ip = it }, singleLine = true,
                         label = { Text("IP adresa televize") },
                         placeholder = { Text("192.168.1.50") },
@@ -220,6 +221,7 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
     ModalBottomSheet(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = { Cast.showRemote = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = cs.surfaceContainerLow,
@@ -238,7 +240,7 @@ fun CastRemoteSheet(onVoice: () -> Unit) {
                 var menu by remember { mutableStateOf(false) }
                 Box(Modifier.align(Alignment.TopEnd)) {
                     TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 26.sp) }
-                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenu(modifier = Modifier.tvFocusFrame(), expanded = menu, onDismissRequest = { menu = false }) {
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text("🎤  Ovládat hlasem") },
                             onClick = { menu = false; onVoice() },
@@ -330,6 +332,7 @@ fun SendTextDialog(onDismiss: () -> Unit) {
         }
     }
     AlertDialog(
+        modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onDismiss,
         title = { Text("⌨️ Napsat do televize") },
         text = {
@@ -340,7 +343,7 @@ fun SendTextDialog(onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                TvOutlinedTextField(
                     value = text, onValueChange = { text = it }, singleLine = true,
                     label = { Text("Co hledat") },
                     keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
