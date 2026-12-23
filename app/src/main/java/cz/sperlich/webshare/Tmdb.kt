@@ -37,10 +37,17 @@ class Tmdb(private val key: String) {
             "christmas movie", "santa claus", "advent", "xmas", "holiday season", "vánoce",
         )
         private const val TTL = 6 * 3600 * 1000L
-        private val http = OkHttpClient.Builder()
+        /** Odpovědi TMDB zůstávají i na disku, ať je domovská obrazovka po spuštění hned. */
+        @Volatile var cacheDir: java.io.File? = null
+        private val http by lazy { OkHttpClient.Builder()
+            .apply { cacheDir?.let { cache(okhttp3.Cache(java.io.File(it, "tmdb"), 20L * 1024 * 1024)) } }
+            .addNetworkInterceptor { c ->
+                val r = c.proceed(c.request())
+                if (r.isSuccessful) r.newBuilder().removeHeader("Pragma").header("Cache-Control", "public, max-age=21600").build() else r
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+            .build() }
 
         val MOVIE_GENRES = listOf(
             28 to "Akční", 12 to "Dobrodružný", 16 to "Animovaný", 35 to "Komedie", 80 to "Krimi",

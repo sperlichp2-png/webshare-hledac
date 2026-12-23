@@ -55,9 +55,9 @@ object NameParser {
 
     private val TRAILER_T = setOf("trailer", "teaser", "upoutavka", "ukazka", "sample", "preview", "promo", "making", "featurette")
 
-    /** Trailer, ukázka nebo moc malé video – nepočítá se jako stream filmu. */
+    /** Trailer, ukázka nebo moc malé video. Díly seriálů bývají malé (Krteček, Peppa), tam stačí 15 MB. */
     fun isTrailer(name: String, size: Long): Boolean =
-        tokens(name).any { it in TRAILER_T } || (size in 1 until 120L * 1024 * 1024)
+        tokens(name).any { it in TRAILER_T } || (size in 1 until (if (episode(name) != null) 15L else 120L) * 1024 * 1024)
 
     /** Soubor podle názvu vypadá jako obsah pro dospělé. */
     fun looksAdult(name: String): Boolean = tokens(name).any { it in ADULT_T }
@@ -102,11 +102,12 @@ object NameParser {
         val dot = rawName.lastIndexOf('.')
         val base = if (dot > 0 && rawName.length - dot <= 5) rawName.substring(0, dot) else rawName
         val name = spaced(base)
-        for (rx in EP) {
+        for ((i, rx) in EP.withIndex()) {
             val m = rx.find(name) ?: continue
             val s = m.groupValues[1].toIntOrNull() ?: continue
             val e = m.groupValues[2].toIntOrNull() ?: continue
-            if (s !in 0..60 || e < 1) continue
+            // Díl 0 („S34E00“) je speciál; jen u jednoznačného zápisu.
+            if (s !in 0..60 || (e < 1 && (i > 1 || s == 0))) continue
             return s to e
         }
         return null

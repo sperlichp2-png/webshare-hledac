@@ -304,10 +304,13 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
     }
     // 2) Zjistit jazyk zvuku, rozlišení a kodeky (jako Kodi) – paralelně, max. 60 souborů.
     val list = items
+    val check = if (req.autoPlay != null) 12 else 60
     LaunchedEffect(list) {
         if (list.isNullOrEmpty()) return@LaunchedEffect
-        val todo = list.take(60).filter { vm.infoCache[it.f.ident] == null }
-        done = list.size - todo.size
+        // Nejdřív nadějné verze podle názvu; při rovnou spuštěném přehrávání stačí ověřit dvanáct nejlepších.
+        val pick = list.map { Version(it, vm.infoCache[it.f.ident]) }.sortedWith(versionOrder).take(check).map { it.item }
+        val todo = pick.filter { vm.infoCache[it.f.ident] == null }
+        done = pick.size - todo.size
         val sem = Semaphore(8)
         withContext(Dispatchers.IO) {
             coroutineScope {
@@ -378,7 +381,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
     LaunchedEffect(list, done) {
         val l = list ?: return@LaunchedEffect
         if (req.autoPlay == null || autoDone || l.isEmpty()) return@LaunchedEffect
-        if (done < minOf(l.size, 60)) return@LaunchedEffect
+        if (done < minOf(l.size, check)) return@LaunchedEffect
         autoDone = true
         val best = l.map { Version(it, vm.infoCache[it.f.ident]) }.sortedWith(versionOrder).first()
         Toast.makeText(ctx, "Pouštím: ${best.item.title} · ${best.group} · ${best.quality}", Toast.LENGTH_SHORT).show()
@@ -399,7 +402,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
         androidx.compose.material3.Surface(Modifier.fillMaxSize().tvFocusFrame(), color = cs.background) {
             MoviePage(
                 vm, name, info, req.series, if (req.series || adult) null else info?.title ?: req.query ?: name,
-                sorted, error, done, minOf(list?.size ?: 0, 60), busyIdent,
+                sorted, error, done, minOf(list?.size ?: 0, check), busyIdent,
                 fav = if (req.series || list == null || (list.isEmpty() && info == null) || list.any { it.episode != null }) null else FavTitle(
                     series = false, title = info?.title ?: name, query = req.query ?: name, tmdbId = req.tmdbId ?: info?.id,
                     poster = info?.poster.orEmpty().ifEmpty { list.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() },
@@ -473,6 +476,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
     LaunchedEffect(req, again) {
         opened = false
         val found = SeriesFinder.open(vm, req.tmdbId, req.query ?: req.title) { show = it }
+        found?.let { if (it.items.isEmpty() && it.complete && !it.partial) vm.showMissing(it.id) }
         if (found != null && (found.items.isNotEmpty() || req.items.isNullOrEmpty())) {
             show = found
             items = found.items
@@ -526,12 +530,14 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
 
     val showKeys = remember(show?.id, req) { (show?.titles ?: listOf(req.title, req.query ?: req.title)).map { normTitle(it) }.toSet() }
     val watch = vm.watching.firstOrNull { it.episode != null && normTitle(it.showTitle) in showKeys }
-    // Seznam sérií je z TMDB, takže je vidět celý hned, i když se na Webshare teprve hledá.
-    val seasonList = remember(show?.id, bySeason) {
+    // Nabízejí se jen série, které na Webshare opravdu jsou. Výjimka: ta, kterou se začíná, dokud není ověřená.
+    val startSeason = watch?.episode?.first ?: show?.seasons?.firstOrNull()
+    val seasonList = remember(show?.id, bySeason, startSeason, show?.checked) {
         val known = bySeason?.keys.orEmpty()
-        (show?.seasons.orEmpty() + known.filter { it > 0 }).distinct().sorted() + if (0 in known) listOf(0) else emptyList()
+        val start = startSeason?.takeIf { show != null && it > 0 && it !in show!!.checked }
+        (known.filter { it > 0 } + listOfNotNull(start)).distinct().sorted() + if (0 in known) listOf(0) else emptyList()
     }
-    // Začátek: rozkoukaná série, jinak první. Když je prázdná, přejde se na první, kde něco je.
+    // Začátek: rozkoukaná série, jinak první, kde něco je. Vybraná série se pak nemění, i když se nahoře objeví další.
     var auto by remember(req) { mutableStateOf<Int?>(null) }
     val current = season?.takeIf { it in seasonList } ?: auto?.takeIf { it in seasonList }
         ?: watch?.episode?.first?.takeIf { it in seasonList } ?: seasonList.firstOrNull()
@@ -542,18 +548,19 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         epInfo = emptyMap()
         val sh = show ?: return@LaunchedEffect
         val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
-        epInfo = withContext(Dispatchers.IO) {
-            try { Tmdb(vm.tmdbKey).episodes(sh.id, sn) } catch (e: TmdbException) { emptyMap() }
-        }
+        // Názvy dílů z TMDB a soubory z Webshare se načítají zároveň.
+        val names = async(Dispatchers.IO) { try { Tmdb(vm.tmdbKey).episodes(sh.id, sn) } catch (e: TmdbException) { emptyMap() } }
+        launch { epInfo = names.await() }
         if (!opened) return@LaunchedEffect
         filling = true
         try {
-            val r = SeriesFinder.loadSeason(vm, sh, sn, epInfo.keys.sorted()) { part ->
+            val r = SeriesFinder.loadSeason(vm, sh, sn, { names.await().keys.sorted() }) { part ->
                 show = part
                 items = part.items
             }
             show = r
             items = r.items
+            if (season == null && r.items.any { it.episode?.first == sn }) auto = sn
             if (season == null) {
                 val eps = r.items.mapNotNull { it.episode }
                 val w = watch?.episode
@@ -565,7 +572,26 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
             filling = false
         }
     }
-    val searching = !opened || filling || (show != null && current != null && current > 0 && current !in show!!.loaded && !show!!.partial)
+    var scanning by remember(req) { mutableStateOf(false) }
+    LaunchedEffect(show?.id, opened, filling) {
+        val sh = show ?: return@LaunchedEffect
+        // Nejdřív zobrazená série, teprve potom na pozadí ty ostatní.
+        if (!opened || filling || sh.complete || sh.partial) return@LaunchedEffect
+        kotlinx.coroutines.delay(150)
+        scanning = true
+        try {
+            SeriesFinder.checkRest(vm, sh) { part ->
+                show = part
+                items = part.items
+            }
+            show?.let { if (it.items.isEmpty() && it.complete && !it.partial) vm.showMissing(it.id) }
+        } finally {
+            scanning = false
+        }
+    }
+    val searching = !opened || filling || show?.let { s ->
+        !s.partial && ((!s.complete && list.isNullOrEmpty()) || ((current ?: 0) > 0 && current !in s.loaded))
+    } == true
     val nowEps = episodesBySeason[current]?.second.orEmpty()
     // Tlačítko nahoře: rozkoukaný díl, po dokoukaném následující, jinak první neviděný v této sérii.
     val target: Pair<Int, List<Item>>? = when {
@@ -612,7 +638,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                     else -> "Přehrát ${target.first}. díl"
                 },
                 starting = target == null, onGoOn = { goOn() },
-                seasonList = seasonList, seasons = episodesBySeason, current = current, onSeason = { season = it }, epInfo = epInfo,
+                seasonList = seasonList, seasons = episodesBySeason, current = current, onSeason = { season = it }, epInfo = epInfo, scanning = scanning,
                 watch = watch, onClose = onClose, vm = vm, info = req.info,
                 onRetry = if (show?.partial == true && !searching) ({ SeriesFinder.forget(show!!.id); again++ }) else null,
                 onPack = { onPickEpisode(VersionsRequest("${req.title} – $current. série", it, null, true)) },

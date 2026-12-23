@@ -83,7 +83,8 @@ private val PLAIN_NAME = Regex("(?i)^(\\d+\\.\\s*(epizoda|díl|část)|(epizoda|
 
 /** „1. Odjezd“; když díl nemá vlastní název, jen „1. díl“ (dřív „1. 1. epizoda“). */
 fun episodeName(number: Int, title: String?): String =
-    if (title.isNullOrBlank() || PLAIN_NAME.matches(title.trim())) "$number. díl" else "$number. $title"
+    if (number == 0) (if (title.isNullOrBlank()) "Speciál" else "Speciál: $title")
+    else if (title.isNullOrBlank() || PLAIN_NAME.matches(title.trim())) "$number. díl" else "$number. $title"
 
 /** Výběr série. Do osmi sérií tlačítka s názvem, u dlouhých seriálů mřížka čísel. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -155,7 +156,7 @@ fun SeriesPage(
     titleChoices: List<Triple<String, String, Boolean>>, onTitleChoice: (String) -> Unit,
     fav: FavTitle?, goOnLabel: String?, starting: Boolean, onGoOn: () -> Unit,
     seasonList: List<Int>, seasons: Map<Int, Triple<List<Item>, java.util.SortedMap<Int, List<Item>>, Int>>, current: Int?, onSeason: (Int) -> Unit,
-    vm: MainViewModel? = null, info: TmdbItem? = null, onRetry: (() -> Unit)? = null, epInfo: Map<Int, Pair<String, String>>, watch: Watch?, onClose: () -> Unit,
+    vm: MainViewModel? = null, info: TmdbItem? = null, onRetry: (() -> Unit)? = null, epInfo: Map<Int, Pair<String, String>>, scanning: Boolean = false, watch: Watch?, onClose: () -> Unit,
     onPack: (List<Item>) -> Unit, onEpisode: (Int, List<Item>) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -166,9 +167,9 @@ fun SeriesPage(
     val data = seasons[current]
     val packs = data?.first.orEmpty()
     val found: Map<Int, List<Item>> = data?.second.orEmpty()
-    // Po dohledání jsou vidět i díly, které na Webshare nejsou – je jasné, co v sérii chybí.
-    val episodes: Map<Int, List<Item>> = if (loading || found.isEmpty()) found
-    else (found.keys + epInfo.keys).sorted().associateWith { found[it].orEmpty() }
+    // Co na Webshare není, se nenabízí; jen se řekne, kolik dílů ze série tu je.
+    val episodes: Map<Int, List<Item>> = found
+    val gone = if (loading || found.isEmpty()) 0 else epInfo.keys.count { it !in found }
     fun state(sn: Int): Int {
         val eps = seasons[sn]?.second?.values.orEmpty()
         return when {
@@ -187,7 +188,10 @@ fun SeriesPage(
         }
     }
     val meta = listOfNotNull(
-        show?.seasons?.size?.takeIf { it > 0 }?.let { "$it ${seasonsWord(it)}" },
+        show?.seasons?.size?.takeIf { it > 0 }?.let { all ->
+            val here = seasonList.count { it > 0 && it in seasons }
+            if (show.complete && here in 1 until all) "na Webshare $here z $all sérií" else "$all ${seasonsWord(all)}"
+        },
         show?.rating?.takeIf { it > 0 }?.let { "hodnocení %.1f".format(it) },
     ).joinToString(" · ")
 
@@ -219,14 +223,19 @@ fun SeriesPage(
             }
             error != null -> Text(error, color = cs.error, modifier = Modifier.padding(24.dp))
             else -> EmptyState(
-                "🤷", if ((current ?: 0) > 0) "$current. série na Webshare není" else "Žádné díly",
-                "Zkus jinou sérii, nebo „Všechny výsledky v Hledání“.",
+                "🤷", "Díly tohoto seriálu na Webshare teď nejsou",
+                "Zkus „Všechny výsledky v Hledání“, někdy tam jsou pod jiným názvem.",
             )
         }
     }
     val status: @Composable () -> Unit = {
         if (loading && (found.isNotEmpty() || packs.isNotEmpty())) {
             Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        } else if (gone > 0 || scanning) {
+            Text(
+                listOfNotNull(if (gone > 0) "Na Webshare je ${epInfo.size - gone} z ${epInfo.size} dílů této série" else null, if (scanning) "ověřuji další série…" else null).joinToString(" · ").replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         if (onRetry != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text("Webshare neodpověděl na všechno, něco může chybět.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
