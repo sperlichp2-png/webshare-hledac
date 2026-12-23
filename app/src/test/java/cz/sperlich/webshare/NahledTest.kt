@@ -59,8 +59,15 @@ class NahledTest {
     /** Jako na televizi: ovladač (bez dotyku), po stisku šipky musí být vidět rámeček. */
     private fun tvShot(name: String, keys: List<Int>, content: @Composable () -> Unit) {
         tv()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         rule.setContent { AppTheme(2, false) { Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) { content() } } }
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val d = rule.activity.window.decorView
+            val info = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(d)
+            info.javaClass.getDeclaredField("mInTouchMode").apply { isAccessible = true }.setBoolean(info, false)
+            android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnTouchModeChanged", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(d.viewTreeObserver, false)
+        }
         rule.waitForIdle()
         keys.forEach { k ->
             rule.runOnUiThread {
@@ -111,9 +118,9 @@ class NahledTest {
     )
 
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { val v = vm(); tvShot("2-domu-tv", listOf(20, 22)) { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { val v = vm(); tvShot("2-domu-tv", listOf(20, 20, 22)) { Home(v) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun serialTelefon() = shot("3-serial-telefon") { Serial() }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() = tvShot("4-serial-tv", listOf(22, 20)) { Serial() }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() = tvShot("4-serial-tv", listOf(20, 22, 22)) { Serial() }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hledani() { val v = vm(); shot("5-hledat") { SearchScreen(v, {}, {}, {}, {}) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucet() { val v = vm(); shot("6-ucet") { AccountScreen(v) } }
 
