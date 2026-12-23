@@ -331,7 +331,7 @@ object Cast {
 
     private fun playChromecast(route: MediaRouter.RouteInfo?, media: CastMedia) {
         message = null
-        pending = media
+        pending = media.copy(adult = Private.noTrace(media.name.ifEmpty { media.title }, media.adult))
         val session = castContext?.sessionManager?.currentCastSession
         if (session != null && session.isConnected && (route == null || route.isSelected)) {
             load()
