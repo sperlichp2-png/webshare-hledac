@@ -258,14 +258,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
             // Film ze žebříčku: hledat český i původní název a nechat jen soubory, které k filmu opravdu patří.
             try {
                 items = withContext(Dispatchers.IO) {
-                    val queries = (listOf(req.query) + req.titles).filter { it.isNotBlank() }.distinct()
-                    queries.flatMapIndexed { i, q ->
-                        val a = vm.api.search(q, "video", "", 100, 0).files
-                        a + if (i == 0 && a.size >= 100) vm.api.search(q, "video", "", 100, 100).files else emptyList()
-                    }.distinctBy { it.ident }
-                        .filter { SeriesFinder.movieMatches(it.name, queries, req.year) }
-                        .map { Item.of(it) }
-                        .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
+                    SeriesFinder.movieFiles({ q, n, o -> vm.api.search(q, "video", "", n, o) }, listOf(req.query) + req.titles, req.year, deep = true)
                         .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
                 }
             } catch (e: WebshareException) {

@@ -103,6 +103,32 @@ object SeriesFinder {
         return out
     }
 
+    /**
+     * Soubory jednoho filmu. Stejný název má často víc filmů (Zlatovláska 1955, 1973 a 2025) a ten nejnovější
+     * zaplní první výsledky, proto se hledá i „Název rok“ – jako v Kodi. deep = všechny verze, jinak stačí zjistit, že nějaká je.
+     * Když Webshare na samotný název nevrátí vůbec nic, jeho varianty se už nezkoušejí.
+     */
+    fun movieFiles(search: (String, Int, Int) -> SearchResult, titles: List<String>, year: String, deep: Boolean): List<Item> {
+        val names = titles.filter { it.isNotBlank() }.distinctBy { normTitle(it).ifEmpty { it } }.take(3)
+        val out = LinkedHashMap<String, Item>()
+        fun add(r: SearchResult) = r.files.forEach { f ->
+            if (f.ident !in out && movieMatches(f.name, names, year)) {
+                val i = Item.of(f)
+                if (i.isVideo && !NameParser.isTrailer(f.name, f.size)) out[f.ident] = i
+            }
+        }
+        for (n in names) {
+            val r = search(n, if (deep) 100 else 40, 0)
+            add(r)
+            if (r.total == 0 || (!deep && out.isNotEmpty())) continue
+            if (year.isNotEmpty()) add(search("$n $year", if (deep) 100 else 40, 0))
+            val plain = NameParser.stripDiacritics(n)
+            if (plain != n && (deep || out.isEmpty())) add(search(if (year.isEmpty()) plain else "$plain $year", if (deep) 100 else 40, 0))
+            if (deep && r.total > 100) add(search(n, 100, 100))
+        }
+        return out.values.toList()
+    }
+
     /** null = TMDB seriál nezná nebo na Webshare k němu nic není (použije se obyčejné hledání). */
     suspend fun load(vm: MainViewModel, tmdbId: Int?, name: String): Show? {
         if (vm.tmdbKey.isBlank()) return null

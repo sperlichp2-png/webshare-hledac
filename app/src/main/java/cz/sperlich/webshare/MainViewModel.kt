@@ -440,6 +440,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) == -1 }
 
     private fun countOnWebshare(t: TmdbItem): Int {
+        if (t.type != "tv") return SeriesFinder.movieFiles(
+            { q, n, o -> api.search(q, "video", "", n, o) }, listOf(t.title, t.original), t.year, deep = false,
+        ).size
         fun count(title: String): Int {
             if (title.isBlank()) return 0
             val q = normTitle(title)
