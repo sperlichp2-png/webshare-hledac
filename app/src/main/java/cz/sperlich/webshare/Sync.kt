@@ -18,7 +18,8 @@ object Sync {
     private const val DIR = "slo"
     private const val SEEN = "vid"
     private const val WAT = "wat"
-    private val KINDS = listOf(FAV, TIT, DIR, SEEN, WAT)
+    private const val HIS = "his"
+    private val KINDS = listOf(FAV, TIT, DIR, SEEN, WAT, HIS)
     private const val KEEP_DELETED = 90L * 24 * 3600 * 1000
 
     /** Po převzetí změn se zvýší, obrazovky si znovu načtou seznamy. */
@@ -41,6 +42,7 @@ object Sync {
             TIT to FavTitles.read(ctx).filter { !it.adult }.associate { it.key to FavTitles.json(it).toString() },
             DIR to st.folders().associateWith { it },
             SEEN to Watched.raw(ctx).associateWith { "1" },
+            HIS to WatchHistory.read(ctx).associate { it.ident to WatchStore.json(it).toString() },
             WAT to WatchStore.list(ctx).associate { it.key to WatchStore.json(it).toString() },
         )
     }
@@ -74,7 +76,7 @@ object Sync {
         current(ctx).forEach { (k, cur) ->
             val m = snap.getValue(k)
             cur.forEach { (id, v) ->
-                if (m[id]?.v != v) m[id] = Entry(if (k == WAT) JSONObject(v).optLong("t", now).coerceAtMost(now) else now, v)
+                if (m[id]?.v != v) m[id] = Entry(if (k == WAT || k == HIS) JSONObject(v).optLong("t", now).coerceAtMost(now) else now, v)
             }
             m.keys.toList().forEach { id -> if (id !in cur && m[id]?.v != null) m[id] = Entry(now, null) }
             m.entries.removeAll { it.value.v == null && now - it.value.t > KEEP_DELETED }
@@ -142,6 +144,7 @@ object Sync {
             FavTitles.save(ctx, ordered(normal, s.getValue(TIT), { it.key }) { v -> obj(v)?.let { FavTitles.of(it) } } + hidden)
         }
         if (SEEN in kinds) Watched.replace(ctx, s.getValue(SEEN).filterValues { it.v != null }.keys.toSet())
+        if (HIS in kinds) WatchHistory.save(ctx, s.getValue(HIS).values.mapNotNull { it.v }.mapNotNull { obj(it) }.map { WatchStore.of(it) })
         if (WAT in kinds) {
             val list = s.getValue(WAT).values.mapNotNull { it.v }.mapNotNull { obj(it) }.map { WatchStore.of(it) }.sortedByDescending { it.time }
             WatchStore.save(ctx, list)

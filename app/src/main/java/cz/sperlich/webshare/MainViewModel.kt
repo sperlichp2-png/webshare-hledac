@@ -44,6 +44,7 @@ const val TAB_MOJE = 2
 const val TAB_FILES = 3
 const val TAB_ACCOUNT = 4
 const val TAB_HOME = 5
+const val TAB_HISTORY = 6
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {

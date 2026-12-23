@@ -147,7 +147,7 @@ fun HomeTab(
             }
         }
         if (vm.watching.isNotEmpty()) item(key = "rozkoukane") {
-            HomeRow("Rozkoukané", side, action = "Upravit", onAction = { showAll = true }) {
+            HomeRow("Rozkoukané", side, action = "Upravit", onAction = { showAll = true }, action2 = "Historie", onAction2 = { vm.tab = TAB_HISTORY }) {
                 items(vm.watching.take(15), key = { it.key }) { w ->
                     WideCard(
                         image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = vm.art[w.key]?.title.orEmpty().ifEmpty { w.showTitle }, sub = watchLine(w),
@@ -277,12 +277,13 @@ fun PlainButton(label: String, modifier: Modifier = Modifier, onClick: () -> Uni
 
 @Composable
 private fun HomeRow(
-    title: String, side: Dp, action: String? = null, onAction: () -> Unit = {},
+    title: String, side: Dp, action: String? = null, onAction: () -> Unit = {}, action2: String? = null, onAction2: () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.padding(top = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (action2 != null) TextButton(onClick = onAction2) { Text(action2) }
             if (action != null) TextButton(onClick = onAction) { Text(action) }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = side, vertical = 4.dp), content = content)
