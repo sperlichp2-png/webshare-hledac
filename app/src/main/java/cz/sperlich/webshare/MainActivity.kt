@@ -852,7 +852,7 @@ fun HistoryList(vm: MainViewModel) {
 
 // ======================= oblíbené =======================
 @Composable
-private fun MojeSwitch(vm: MainViewModel) {
+fun MojeSwitch(vm: MainViewModel) {
     val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie", TAB_FILES to "Soubory")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
         tabs.forEachIndexed { i, (id, label) ->

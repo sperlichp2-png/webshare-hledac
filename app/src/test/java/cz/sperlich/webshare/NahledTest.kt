@@ -125,6 +125,32 @@ class NahledTest {
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hledani() { val v = vm(); shot("5-hledat") { SearchScreen(v, {}, {}, {}, {}) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucet() { val v = vm(); shot("6-ucet") { AccountScreen(v) } }
 
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun historie() {
+        val v = vm()
+        val now = System.currentTimeMillis()
+        val den = 86_400_000L
+        WatchHistory.save(app, listOf(
+            Watch("e4", "Nocni.vlak.S02E04.mkv", "x", "", "mkv", 1, 1_400_000, 2_600_000, now),
+            Watch("e3", "Nocni.vlak.S02E03.mkv", "x", "", "mkv", 1, 0, 0, now - 1, done = true),
+            Watch("m1", "Majak 2019.mkv", "x", "", "mkv", 1, 0, 0, now - den, done = true),
+            Watch("h7", "Hlubina S01E07.mkv", "x", "", "mkv", 1, 0, 0, now - 4 * den, done = true),
+        ))
+        shot("9-historie") { androidx.compose.foundation.layout.Column { MojeSwitch(v); WatchHistoryScreen(v, {}, {}) } }
+    }
+
+    @Test fun historiePravidla() {
+        WatchHistory.clear(app)
+        Storage(app).showAdult = false
+        WatchStore.upsert(app, Watch("a", "Majak 2019.mkv", "Maják", "", "mkv", 1, 60_000, 600_000, 1))
+        WatchStore.finish(app, Watch("a", "Majak 2019.mkv", "Maják", "", "mkv", 1, 0, 0, 2))
+        assertTrue(WatchHistory.read(app).single().done)
+        assertTrue(WatchStore.list(app).none { it.ident == "a" })
+        WatchHistory.add(app, Watch("p", "Some.porn.mkv", "x", "", "mkv", 1, 60_000, 600_000, 3))
+        assertEquals(1, WatchHistory.read(app).size)
+        val d = java.time.LocalDate.of(2026, 12, 23)
+        assertEquals(listOf("Dnes", "Včera", "Neděle 20. 12."), listOf(0L, 1L, 3L).map { dayLabel(d.minusDays(it), d) })
+    }
+
     private fun prehravac(name: String) {
         val i = Intent(app, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_URL, "http://127.0.0.1:9/x.mkv")
             .putExtra(PlayerActivity.EXTRA_TITLE, "Noční vlak S02E04").putExtra(PlayerActivity.EXTRA_NAME, "Nocni.vlak.S02E04.mkv")

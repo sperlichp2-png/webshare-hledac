@@ -393,7 +393,18 @@ class PlayerActivity : ComponentActivity() {
             }
             pills.add(rotatePill)
         }
-        if (NameParser.episode(intent.getStringExtra(EXTRA_NAME) ?: "") != null) pills.add(pill("Další díl") { playNextNow() })
+        if (NameParser.episode(intent.getStringExtra(EXTRA_NAME) ?: "") != null) {
+            pills.add(pill("Další díl") { playNextNow() })
+            fun label() = if (prefs.getBoolean("dalsi_dil", true)) "Auto další ✓" else "Auto další ✗"
+            val auto = pill(label()) {}
+            auto.setOnClickListener {
+                val on = !prefs.getBoolean("dalsi_dil", true)
+                prefs.edit().putBoolean("dalsi_dil", on).apply()
+                auto.text = label()
+                flash(if (on) "Další díl se po skončení pustí sám" else "Po skončení dílu se přehrávání zastaví")
+            }
+            pills.add(auto)
+        }
         layoutPills()
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
