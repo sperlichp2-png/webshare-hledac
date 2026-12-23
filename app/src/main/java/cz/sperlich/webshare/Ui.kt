@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
@@ -115,6 +116,7 @@ fun Thumb(item: Item, modifier: Modifier, big: Boolean = false) {
                 modifier = Modifier.matchParentSize(),
             )
         }
+        if (item.isVideo && Watched.has(LocalContext.current, listOf(item))) WatchedBadge(Modifier.align(Alignment.BottomStart))
         if (item.isVideo && item.quality.isNotEmpty()) {
             Tag(item.quality, qualityColor(item.quality), Modifier.align(Alignment.TopStart).padding(5.dp))
         }

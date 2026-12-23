@@ -1040,6 +1040,12 @@ fun AccountScreen(vm: MainViewModel) {
         HorizontalDivider()
         SectionTitle("Titulky")
         SubtitleSettings()
+        var confirmSeen by remember { mutableStateOf(false) }
+        val seenCtx = LocalContext.current
+        OutlinedButton(
+            onClick = { if (confirmSeen) Watched.clear(seenCtx); confirmSeen = !confirmSeen },
+            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
+        ) { Text(if (confirmSeen) "Opravdu? Stiskni znovu a smaže se vše" else "Vynulovat všechny viděné filmy a díly") }
         val playerPrefs = LocalContext.current.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
         var autoNext by remember { mutableStateOf(playerPrefs.getBoolean("dalsi_dil", true)) }
         SettingSwitch("Automaticky další díl", "Po skončení dílu seriálu se za 10 s spustí následující", autoNext) {
@@ -1320,6 +1326,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
             Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(item.f.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             ItemTags(item, showQuality = true)
+            if (item.isVideo) WatchedToggle(listOf(item))
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoTile("Velikost", humanSize(item.f.size))

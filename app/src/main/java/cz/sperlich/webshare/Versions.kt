@@ -372,6 +372,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 "Vyber verzi · seřazeno podle jazyka a kvality" + if (Cast.connected && !Cast.onTvApp) " · nahoře verze se zvukem pro Chromecast" else "",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
+            WatchedToggle(list.orEmpty())
             Spacer(Modifier.height(8.dp))
             val total = list?.size ?: 0
             when {
@@ -481,6 +482,7 @@ data class SeriesRequest(val title: String, val items: List<Item>?, val query: S
 
 @Composable
 fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsRequest) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var items by remember(req) { mutableStateOf(if (vm.tmdbKey.isBlank()) req.items else null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -600,13 +602,24 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                                 androidx.compose.material3.FilterChip(
                                     selected = sn == current,
                                     onClick = { season = sn },
-                                    label = { Text(if (sn == 0) "Ostatní" else "$sn. série" + if (n > 0) " · $n" else "") },
+                                    label = {
+                                        val eps = episodesBySeason[sn]?.second?.values.orEmpty()
+                                        val done = eps.isNotEmpty() && eps.all { Watched.has(ctx, it) }
+                                        Text((if (done) "✓ " else "") + if (sn == 0) "Ostatní" else "$sn. série" + if (n > 0) " · $n" else "")
+                                    },
                                     shape = RoundedCornerShape(50),
                                     modifier = Modifier.focusRing(RoundedCornerShape(50)),
                                 )
                             }
                         }
                         val (packs, episodes, _) = episodesBySeason[current] ?: Triple(emptyList(), java.util.TreeMap<Int, List<Item>>(), 0)
+                        val seasonFiles = episodes.values.flatten() + packs
+                        if (Watched.has(ctx, seasonFiles)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { Watched.set(ctx, seasonFiles, false) },
+                                modifier = Modifier.focusRing(RoundedCornerShape(50)),
+                            ) { Text("↺ Vynulovat viděné v této sérii") }
+                        }
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -656,6 +669,7 @@ private fun EpisodeRow(badge: String, title: String, files: List<Item>, still: S
                     modifier = Modifier.matchParentSize(),
                 )
             }
+            if (Watched.has(LocalContext.current, files)) WatchedBadge(Modifier.align(Alignment.TopEnd))
             Text(
                 badge, color = cs.onTertiary, fontWeight = FontWeight.Bold, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)

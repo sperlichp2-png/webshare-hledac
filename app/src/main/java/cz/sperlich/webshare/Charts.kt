@@ -244,6 +244,9 @@ fun PosterCard(item: TmdbItem, rank: Int, versions: Int = -1, onClick: () -> Uni
                     contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
                 )
             }
+            if (item.type != "tv" && Watched.hasMovie(androidx.compose.ui.platform.LocalContext.current, listOf(item.title, item.original), item.year)) {
+                WatchedBadge(Modifier.align(Alignment.TopEnd))
+            }
             Text(
                 "$rank",
                 color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp,

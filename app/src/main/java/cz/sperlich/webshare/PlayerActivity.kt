@@ -800,6 +800,7 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
                     positions.edit().remove(ident).apply()
                     WatchStore.remove(this@PlayerActivity, ident)
+                    markWatched()
                 }
                 if (state == Player.STATE_ENDED) offerNextEpisode()
             }
@@ -1424,6 +1425,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---------------- životní cyklus ----------------
+    private fun markWatched() {
+        if (isAudio || intent.getBooleanExtra(EXTRA_ADULT, false)) return
+        Watched.mark(this, ident, intent.getStringExtra(EXTRA_NAME) ?: title)
+    }
+
     private fun savePosition() {
         val p = player ?: return
         if (ident.isEmpty()) return
@@ -1431,6 +1437,7 @@ class PlayerActivity : ComponentActivity() {
         val dur = p.duration
         val edit = positions.edit()
         val unfinished = watchUnfinished(pos, dur)
+        if (dur > 0 && pos >= dur / 10 * 9) markWatched()
         if (unfinished) edit.putLong(ident, pos) else edit.remove(ident)
         edit.apply()
         // Pokračovat v přehrávání (bez obsahu pro dospělé a bez hudby).
