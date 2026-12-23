@@ -1057,7 +1057,7 @@ fun AccountScreen(vm: MainViewModel) {
 
         SectionTitle("Vzhled")
         Text("Motiv", style = MaterialTheme.typography.bodyLarge)
-        val modes = listOf("Podle systému", "Světlý", "Tmavý")
+        val modes = listOf("Systém", "Světlý", "Tmavý")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             modes.forEachIndexed { i, label ->
                 SegmentedButton(

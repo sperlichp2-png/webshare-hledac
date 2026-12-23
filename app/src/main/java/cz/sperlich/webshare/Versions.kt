@@ -634,7 +634,10 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                         adult = shownItems.orEmpty().any { NameParser.looksAdult(it.f.name) },
                     )
                 },
-                goOnLabel = target?.let { (if (watch != null) "Pokračovat" else "Přehrát") + ": ${it.first}. série, ${it.second}. díl" },
+                goOnLabel = target?.let { 
+                    val other = if (it.first != current) "${it.first}. série, " else ""
+                    if (watch != null) "Pokračovat ${other}${it.second}. dílem" else "Přehrát ${other}${it.second}. díl"
+                },
                 starting = starting, onGoOn = { goOn() },
                 seasons = episodesBySeason, current = current, onSeason = { season = it }, filling = filling, epInfo = epInfo,
                 watch = watch, onClose = onClose,

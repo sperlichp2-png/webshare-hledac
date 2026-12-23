@@ -58,7 +58,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 /** Obrázky k rozkoukanému titulu (z TMDB). */
-data class Art(val poster: String = "", val backdrop: String = "", val overview: String = "", val tmdbId: Int? = null)
+data class Art(val poster: String = "", val backdrop: String = "", val overview: String = "", val tmdbId: Int? = null, val title: String = "")
 
 fun minutesLeft(w: Watch): String {
     if (w.dur <= 0) return ""
@@ -117,7 +117,7 @@ fun HomeTab(
                 val art = vm.art[hero.key]
                 Hero(
                     image = art?.backdrop.orEmpty().ifEmpty { hero.img },
-                    title = hero.showTitle, line = watchLine(hero), overview = if (wide) art?.overview.orEmpty() else "",
+                    title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = if (wide) art?.overview.orEmpty() else "",
                     progress = if (hero.done) null else hero.progress, wide = wide, side = side,
                     onAccount = if (wide) null else onAccount,
                 ) {
@@ -150,7 +150,7 @@ fun HomeTab(
             HomeRow("Rozkoukané", side, action = "Upravit", onAction = { showAll = true }) {
                 items(vm.watching.take(15), key = { it.key }) { w ->
                     WideCard(
-                        image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = w.showTitle, sub = watchLine(w),
+                        image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = vm.art[w.key]?.title.orEmpty().ifEmpty { w.showTitle }, sub = watchLine(w),
                         progress = if (w.done) null else w.progress, busy = busy == w.key, width = if (wide) 220.dp else 168.dp,
                         onFocus = { focusedKey = w.key },
                     ) { play(w, Cast.connected) }

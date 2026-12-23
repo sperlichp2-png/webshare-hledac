@@ -550,7 +550,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val year = NameParser.year(w.name)?.toString()
                     (if (!series && year != null) same.firstOrNull { it.year == year } else null) ?: same.firstOrNull()
                 }
-                if (found != null) art[w.key] = Art(found.poster, found.backdrop, found.overview, found.id)
+                if (found != null) art[w.key] = Art(found.poster, found.backdrop, found.overview, found.id, found.title)
             } catch (e: TmdbException) {
                 artAsked.remove(w.key)
             }

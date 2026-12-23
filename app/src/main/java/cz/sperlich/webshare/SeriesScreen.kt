@@ -177,7 +177,7 @@ fun SeriesPage(
     }
 
     if (wide) Row(Modifier.fillMaxSize().systemBarsPadding().padding(start = 36.dp, top = 24.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        LazyColumn(Modifier.width(260.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp, top = 4.dp, start = 6.dp, end = 6.dp)) {
+        LazyColumn(Modifier.width(270.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp, top = 4.dp, start = 6.dp, end = 6.dp)) {
             item { if (!isTv) back(Modifier) }
             item {
                 Text(name, fontFamily = Wide, fontSize = 30.sp, lineHeight = 34.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -194,7 +194,7 @@ fun SeriesPage(
             choices()
             if (filling) Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
             if (data == null) state() else LazyVerticalGrid(
-                GridCells.Adaptive(190.dp), Modifier.fillMaxSize(),
+                GridCells.Adaptive(170.dp), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 6.dp, end = 36.dp, top = 6.dp, bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {

@@ -56,6 +56,9 @@ class NahledTest {
         rule.runOnIdle { save(name, draw(rule.activity.window.decorView)) }
     }
 
+    private fun tv() = org.robolectric.Shadows.shadowOf(app.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager)
+        .setCurrentModeType(android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+
     private fun file(id: String, n: String) = WsFile(id, n, "mkv", 1_500_000_000L, "")
     private val eps = (1..8).map { Item.of(file("e$it", "Nocni.vlak.S02E%02d.1080p.CZ.dabing.mkv".format(it))) }
 
@@ -77,15 +80,15 @@ class NahledTest {
 
     @Composable
     private fun Serial() = SeriesPage(
-        "Noční vlak", null, false, null, emptyList(), {}, FavTitle(true, "Noční vlak", "Noční vlak"), "Pokračovat: 2. série, 4. díl", false, {},
+        "Noční vlak", null, false, null, emptyList(), {}, FavTitle(true, "Noční vlak", "Noční vlak"), "Pokračovat 4. dílem", false, {},
         mapOf(1 to Triple(emptyList(), TreeMap(eps.take(3).associate { it.episode!!.second to listOf(it) }), 3), 2 to Triple(emptyList(), TreeMap(eps.associate { it.episode!!.second to listOf(it) }), 8)),
         2, {}, false, mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), vm().watching.first(), {}, {}, { _, _ -> },
     )
 
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { val v = vm(); shot("2-domu-tv") { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { tv(); val v = vm(); shot("2-domu-tv") { Home(v) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun serialTelefon() = shot("3-serial-telefon") { Serial() }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() = shot("4-serial-tv") { Serial() }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() { tv(); shot("4-serial-tv") { Serial() } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hledani() { val v = vm(); shot("5-hledat") { SearchScreen(v, {}, {}, {}, {}) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucet() { val v = vm(); shot("6-ucet") { AccountScreen(v) } }
 
