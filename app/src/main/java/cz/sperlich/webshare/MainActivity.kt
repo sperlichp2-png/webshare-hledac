@@ -947,7 +947,7 @@ fun NewFolderDialog(vm: MainViewModel, onDone: (String?) -> Unit) {
 fun FavoriteButton(vm: MainViewModel, f: WsFile) {
     val current = vm.favoriteFolder(f.ident)
     var newFolder by remember { mutableStateOf(false) }
-    val adult = vm.cat == Cat.EROTIKA || item.f.adult || NameParser.looksAdult(f.name)
+    val adult = vm.cat == Cat.EROTIKA || NameParser.looksAdult(f.name)
     Box(Modifier.fillMaxWidth()) {
         DropChip(
             if (current == null) "🤍  Do oblíbených" else "❤️  V oblíbených" + if (current.isNotEmpty()) " · 📁 $current" else "",
@@ -1265,7 +1265,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
                             url = link, title = item.title + ep, img = item.f.img,
                             mime = Cast.mimeFor(item.f.type, item.isAudio), startMs = start, isAudio = item.isAudio,
                             ident = item.f.ident, name = item.f.name, type = item.f.type, size = item.f.size,
-                            adult = vm.cat == Cat.EROTIKA || NameParser.looksAdult(item.f.name),
+                            adult = vm.cat == Cat.EROTIKA || item.f.adult || NameParser.looksAdult(item.f.name),
                         )
                         if (!Cast.playOnConnected(media)) castMedia = media
                     }
