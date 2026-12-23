@@ -12,10 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,10 +42,18 @@ class NahledTest {
         File(dir, "$name.jpg").outputStream().use { s.compress(Bitmap.CompressFormat.JPEG, 70, it) }
     }
 
+    private fun draw(v: View): Bitmap {
+        val b = Bitmap.createBitmap(v.width.coerceAtLeast(1), v.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(b))
+        return b
+    }
+
+    private fun views(v: View): List<View> = listOf(v) + ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { views(g.getChildAt(it)) } } ?: emptyList())
+
     private fun shot(name: String, content: @Composable () -> Unit) {
         rule.setContent { AppTheme(2, false) { Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) { content() } } }
         rule.waitForIdle()
-        save(name, rule.onRoot().captureToImage().asAndroidBitmap())
+        rule.runOnIdle { save(name, draw(rule.activity.window.decorView)) }
     }
 
     private fun file(id: String, n: String) = WsFile(id, n, "mkv", 1_500_000_000L, "")
@@ -92,9 +97,9 @@ class NahledTest {
         val a = c.get()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700))
         val root = a.window.decorView
-        val b = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(b))
-        save(name, b)
+        views(root).filterIsInstance<androidx.media3.ui.PlayerView>().first().showController()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700))
+        save(name, draw(root))
         assertTrue(a.findViewById<View>(R.id.pvs_actions) != null)
         c.pause().stop().destroy()
     }
