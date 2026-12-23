@@ -25,3 +25,7 @@ adb logcat -c
 adb shell am start -n $P/.PlayerActivity --es url http://10.0.2.2:8099/neni.mkv --es title "Rozbity" --es name "Rozbity.film.2001.CZ.mkv" --es ident zk2 --es type mkv
 sleep 12; shot chyba
 adb logcat -d | grep -E "AndroidRuntime|FATAL" | head | sed 's/^/LOG /'
+# Detsky profil a pokracovani z plochy
+adb shell am force-stop $P
+adb logcat -d | grep -E "FATAL|WatchNext" | head | sed 's/^/LOG /'
+pkill -f "http.server 8099" || true

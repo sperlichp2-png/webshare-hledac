@@ -175,6 +175,11 @@ class Tmdb(private val key: String) {
 
     class TvInfo(val title: String, val titles: List<String>, val seasons: List<Int>, val poster: String = "", val backdrop: String = "", val rating: Double = 0.0, val overview: String = "")
 
+    /** Žánry titulu (čísla TMDB). Výpadek = prázdno. */
+    fun genresOf(type: String, id: Int): List<Int> = try {
+        get("$type/$id", emptyMap()).optJSONArray("genres")?.let { a -> List(a.length()) { a.getJSONObject(it).optInt("id") } } ?: emptyList()
+    } catch (e: TmdbException) { emptyList() }
+
     fun findTv(query: String): List<TmdbItem> = page("search/tv", mapOf("query" to query), 1, "tv").first
 
     fun tvInfo(id: Int): TvInfo {

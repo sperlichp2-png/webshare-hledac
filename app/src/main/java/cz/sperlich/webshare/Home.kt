@@ -92,7 +92,9 @@ fun HomeTab(
     var showAll by remember { mutableStateOf(false) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(vm.tmdbKey) { vm.loadHome() }
+    LaunchedEffect(vm.tmdbKey) { vm.loadHome(); vm.loadShelves() }
+    var editRows by remember { mutableStateOf(false) }
+    if (editRows) ShelvesDialog(vm) { editRows = false }
     LaunchedEffect(vm.watching.toList(), vm.tmdbKey) { vm.watching.take(12).forEach { vm.loadArt(it) } }
 
     fun play(w: Watch, tv: Boolean) = vm.askResume(w, tv)
@@ -174,6 +176,18 @@ fun HomeTab(
                     PosterTile(t.poster, t.title, if (t.type == "tv") "📺" else "🎬", seen, wide) { onChart(t) }
                 }
             }
+        }
+        vm.shelves.filter { vm.shelfVisible(it) }.forEach { s ->
+            item(key = "rada_" + s.id) {
+                LaunchedEffect(s) { vm.fill(s) }
+                HomeRow(s.title, side) {
+                    items(s.items, key = { it.type + it.id }) { t -> PosterTile(t.poster, t.title, if (t.type == "tv") "📺" else "🎬", false, wide) { onChart(t) } }
+                    if (s.state < 2) items(if (s.items.isEmpty()) 6 else 1) { Placeholder(wide) }
+                }
+            }
+        }
+        if (vm.shelves.isNotEmpty()) item(key = "upravit_rady") {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { PlainButton("Upravit řady") { editRows = true } }
         }
         if (vm.tmdbKey.isBlank()) item(key = "klic") {
             EmptyState(
@@ -335,6 +349,13 @@ fun WideCard(
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Prázdné místo pro plakát, než se řada načte. */
+@Composable
+private fun Placeholder(wide: Boolean) {
+    val w = if (wide) 116.dp else 108.dp
+    Box(Modifier.width(w).height(w * 3 / 2).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)))
 }
 
 @Composable

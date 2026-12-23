@@ -265,6 +265,43 @@ class NahledTest {
         assertEquals("deti", WatchNext.intent(kids, w("pohadka")).getStringExtra(WatchNext.EXTRA_PROFILE))
     }
 
+    @Test fun cestyASlozky() {
+        assertEquals("/Filmy/CZ", WsPath.join("/Filmy", "CZ"))
+        assertEquals("/CZ", WsPath.join("/", "CZ"))
+        assertEquals("/Filmy", WsPath.parent("/Filmy/CZ/"))
+        assertEquals("/", WsPath.parent("/Filmy"))
+        assertEquals(null, WsPath.nameProblem("Pohádky 2026", listOf("Filmy")))
+        assertTrue(WsPath.nameProblem("a/b", emptyList()) != null && WsPath.nameProblem("filmy", listOf("Filmy")) != null)
+        // Do stejné složky ani do sebe sama; do druhého stromu (soukromé → veřejné) ano.
+        assertTrue(WsPath.moveProblem("/A", true, true, "/A/B", true) != null)
+        assertTrue(WsPath.moveProblem("/A/x.mkv", false, true, "/A", true) != null)
+        assertEquals(null, WsPath.moveProblem("/A", true, true, "/AB", true))
+        assertEquals(null, WsPath.moveProblem("/A/x.mkv", false, true, "/A", false))
+    }
+
+    private fun <T> set(v: MainViewModel, name: String, value: T) = MainViewModel::class.java.declaredMethods
+        .first { it.name.startsWith("set" + name.replaceFirstChar { c -> c.uppercase() }) }.apply { isAccessible = true }.invoke(v, value)
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun souboryTelefon() {
+        val v = vm()
+        set(v, "myListing", MyListing(listOf(WsFolder("d1", "Filmy", "/Filmy"), WsFolder("d2", "Fotky z dovolené", "/Fotky")), listOf(file("s1", "Majak 2019 CZ dabing 1080p.mkv"), WsFile("s2", "Zaloha.zip", "zip", 30_000_000, ""), WsFile("s3", "Pisnicka.mp3", "mp3", 5_000_000, ""))))
+        shot("n-soubory") { MyFilesScreen(v) {} }
+    }
+
+    @Test fun vkusARady() {
+        assertEquals(listOf(35, 16), Shelves.taste(listOf(listOf(35), listOf(16, 35), listOf(16))).take(2))
+        val r = Shelves.build(listOf(Shelves.Seed("tv", 1, "Vlak"), Shelves.Seed("movie", 2, "Maják")), listOf(18), listOf(80), 12)
+        assertEquals(listOf("Líbilo se ti Vlak?", "Líbilo se ti Maják?", "Tvůj žánr: Drama", "Seriály pro tebe: Krimi", "Vánoční filmy"), r.take(5).map { it.title })
+        assertTrue(r.size >= 15)
+        assertEquals(r.size, r.map { it.id }.toSet().size)
+        assertTrue(Shelves.build(emptyList(), emptyList(), emptyList(), 6).none { it.id == "vanoce" || it.id.startsWith("dop:") })
+    }
+    private fun shelfVm() = vm().apply {
+        listOf("Líbilo se ti Noční vlak?", "Tvůj žánr: Drama", "České a slovenské filmy").forEachIndexed { i, n ->
+            shelves.add(Shelf("x$i", n) { emptyList() }.apply { if (i < 2) { state = 2; items.addAll((1..8).map { TmdbItem(100 * i + it, "movie", "Film $it", "Film $it", "2024", "", "", "", 7.0, 9, emptyList()) }) } else state = 1 })
+        }
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun radyTv() { val v = shelfVm(); tvShot("o-rady-tv", listOf(20, 20, 20, 20, 20, 20)) { Home(v) } }
+
     @Test fun hlidaniTitulu() {
         fun f(n: String) = WsFile(n, n, "mkv", 900L * 1024 * 1024, "")
         val files = ArrayList(listOf(f("Vlak S02E03 CZ.mkv"), f("Vlak S02E04 EN.mkv")))
