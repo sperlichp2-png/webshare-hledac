@@ -297,7 +297,7 @@ private fun HomeRow(
     title: String, side: Dp, above: Dp? = null, action: String? = null, onAction: () -> Unit = {}, action2: String? = null, onAction2: () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Column((if (above != null) Modifier.keepInView(above) else Modifier).padding(top = if (above != null) 8.dp else 18.dp)) {
+    Column(Modifier.keepInView(above ?: 0.dp).padding(top = if (above != null) 8.dp else 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (action2 != null) TextButton(onClick = onAction2) { Text(action2) }

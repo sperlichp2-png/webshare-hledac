@@ -210,10 +210,46 @@ class NahledTest {
         assertEquals(1 to 5, NameParser.episode("Serial 1x05.mkv"))
     }
 
+    /** Nabídnou se jen série, které existují, a to bez zbytečných dotazů. */
+    @Test fun jenDostupneSerie() = kotlinx.coroutines.runBlocking {
+        fun f(n: String) = WsFile(n, n, "mkv", 300L * 1024 * 1024, "")
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        val junk = (1..100).map { f("Jiny.serial.S01E$it.mkv") }
+        SeriesFinder.testSearch = { q, _ ->
+            asked.add(q)
+            when (q) {
+                "Dlouhy S02" -> SearchResult(1000, (1..8).map { f("Dlouhy.S02E0$it.CZ.mkv") } + junk.take(90))
+                "Dlouhy 4x01" -> SearchResult(1000, listOf(f("Dlouhy 4x01 CZ.mkv")) + junk)
+                "Dlouhy 4x02" -> SearchResult(1000, listOf(f("Dlouhy 4x02 CZ.mkv")) + junk)
+                else -> SearchResult(1000, junk)
+            }
+        }
+        try {
+            val v = vm()
+            var show = SeriesFinder.Show(777, "Dlouhy", listOf("Dlouhy", "Long"), (1..5).toList(), emptyList())
+            show = SeriesFinder.loadSeason(v, show, 1, { listOf(1, 2, 3) }) { show = it }
+            assertEquals(listOf("Dlouhy S01", "Long S01", "Dlouhy 1x01"), asked.toList())
+            assertTrue(1 in show.loaded && show.items.isEmpty() && !show.complete)
+            SeriesFinder.checkRest(v, show) { show = it }
+            assertTrue(show.complete && !show.partial)
+            assertEquals(setOf(2, 4), show.items.mapNotNull { it.episode?.first }.toSet())
+            asked.clear()
+            show = SeriesFinder.loadSeason(v, show, 2, { (1..10).toList() }) { show = it }
+            assertEquals(0, asked.size)
+            show = SeriesFinder.loadSeason(v, show, 4, { listOf(1, 2, 3) }) { show = it }
+            assertEquals(listOf("Dlouhy 4x02", "Dlouhy 4x03"), asked.sorted())
+            assertEquals(setOf(1, 2), show.items.filter { it.episode?.first == 4 }.map { it.episode!!.second }.toSet())
+        } finally {
+            SeriesFinder.testSearch = null
+            SeriesFinder.forget(777)
+        }
+        Unit
+    }
+
     /** Popis delší než tři řádky, kurzor na druhém tlačítku i v řadě Rozkoukané: název filmu musí zůstat vidět. */
     private fun heroVm() = vm().apply { watching.forEach { art[it.key] = Art(overview = "Dlouhý popis filmu, který se nevejde na tři řádky. ".repeat(12)) } }
     @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisTv() { val v = heroVm(); tvShot("h-popis-tv", listOf(20, 20, 19, 22, 22)) { Home(v) }; rule.onNodeWithText("Celý popis").assertExists() }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisTvRada() { val v = heroVm(); tvShot("i-popis-rada", listOf(20, 20, 22)) { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisTvRada() { val v = heroVm(); tvShot("i-popis-rada", listOf(20, 20, 20, 19, 19, 22)) { Home(v) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun popisTelefon() { val v = heroVm(); shot("j-popis-telefon") { Home(v) } }
     @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisOkno() {
         rule.setContent { AppTheme(2, false) { OverviewDialog("Velký film", "Dlouhý popis. ".repeat(200)) {} } }

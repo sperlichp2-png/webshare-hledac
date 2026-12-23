@@ -233,7 +233,7 @@ fun SeriesPage(
             Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         } else if (gone > 0 || scanning) {
             Text(
-                listOfNotNull(if (gone > 0) "Na Webshare je ${found.size - (if (0 in found) 1 else 0)} z ${epInfo.size} dílů této série" else null, if (scanning) "ověřuji další série…" else null).joinToString(" · ").replaceFirstChar { it.uppercase() },
+                listOfNotNull(if (gone > 0) "Na Webshare je ${epInfo.size - gone} z ${epInfo.size} dílů této série" else null, if (scanning) "ověřuji další série…" else null).joinToString(" · ").replaceFirstChar { it.uppercase() },
                 style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }

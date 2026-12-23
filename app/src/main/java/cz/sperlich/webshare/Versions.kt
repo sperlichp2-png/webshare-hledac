@@ -591,7 +591,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
     }
     val searching = !opened || filling || show?.let { s ->
         !s.partial && ((!s.complete && list.isNullOrEmpty()) || ((current ?: 0) > 0 && current !in s.loaded))
-    } == true || (show != null && current != null && current > 0 && current !in show!!.loaded && !show!!.partial)
+    } == true
     val nowEps = episodesBySeason[current]?.second.orEmpty()
     // Tlačítko nahoře: rozkoukaný díl, po dokoukaném následující, jinak první neviděný v této sérii.
     val target: Pair<Int, List<Item>>? = when {

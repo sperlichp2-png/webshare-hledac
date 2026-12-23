@@ -96,6 +96,9 @@ object SeriesFinder {
 
     private val gate = Semaphore(8)
 
+    /** Jen pro testy: odpovědi místo Webshare. */
+    internal var testSearch: ((String, Int) -> SearchResult)? = null
+
     /** Dotazy souběžně, každý s jedním opakováním. null = nepovedlo se. */
     private suspend fun ask(vm: MainViewModel, queries: List<Pair<String, Int>>): List<SearchResult?> {
         return coroutineScope {
@@ -105,7 +108,7 @@ object SeriesFinder {
                         var r: SearchResult? = null
                         for (attempt in 0..1) {
                             try {
-                                r = vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, offset)
+                                r = testSearch?.invoke(q, offset) ?: vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, offset)
                                 break
                             } catch (e: WebshareException) {
                                 if (attempt == 0) kotlinx.coroutines.delay(700)
