@@ -1,0 +1,324 @@
+package cz.sperlich.webshare
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+/** Obrázky k rozkoukanému titulu (z TMDB). */
+data class Art(val poster: String = "", val backdrop: String = "", val overview: String = "", val tmdbId: Int? = null, val title: String = "")
+
+fun minutesLeft(w: Watch): String {
+    if (w.dur <= 0) return ""
+    val m = ((w.dur - w.pos).coerceAtLeast(0) / 60_000).toInt()
+    return if (m < 1) "zbývá méně než minuta" else "zbývá $m min"
+}
+
+fun watchLine(w: Watch): String {
+    val ep = w.episode?.let { "${it.first}. série, ${it.second}. díl" }
+    return listOfNotNull(ep, if (w.done) "viděno, pokračuj dalším" else minutesLeft(w).ifEmpty { null }).joinToString(" · ")
+}
+
+@Composable
+fun HomeTab(
+    vm: MainViewModel,
+    onAccount: () -> Unit,
+    onSeries: (SeriesRequest) -> Unit,
+    onVersions: (VersionsRequest) -> Unit,
+    onChart: (TmdbItem) -> Unit,
+    onTitle: (FavTitle) -> Unit,
+    onOpen: (Item) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val conf = LocalConfiguration.current
+    val isTv = remember { isTvDevice(ctx) }
+    val wide = conf.screenWidthDp >= 600
+    val side = if (wide) 28.dp else 20.dp
+    var busy by remember { mutableStateOf<String?>(null) }
+    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
+    var showAll by remember { mutableStateOf(false) }
+    var focusedKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(vm.tmdbKey) { vm.loadHome() }
+    LaunchedEffect(vm.watching.toList(), vm.tmdbKey) { vm.watching.take(12).forEach { vm.loadArt(it) } }
+
+    fun play(w: Watch, tv: Boolean) {
+        if (busy != null) return
+        busy = w.key
+        scope.launch {
+            castMedia = playWatch(ctx, vm, w, tv)
+            busy = null
+        }
+    }
+
+    val hero = vm.watching.firstOrNull { it.key == focusedKey } ?: vm.watching.firstOrNull()
+    val first = remember { FocusRequester() }
+    LaunchedEffect(isTv, hero != null) {
+        if (isTv && hero != null) try { first.requestFocus() } catch (e: Exception) { /* ještě není na obrazovce */ }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
+        item(key = "hero") {
+            if (hero != null) {
+                val art = vm.art[hero.key]
+                Hero(
+                    image = art?.backdrop.orEmpty().ifEmpty { hero.img },
+                    title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = if (wide) art?.overview.orEmpty() else "",
+                    progress = if (hero.done) null else hero.progress, wide = wide, side = side,
+                    onAccount = if (wide) null else onAccount,
+                ) {
+                    AmberButton(
+                        if (hero.done) "Další díl" else "Pokračovat", busy == hero.key,
+                        Modifier.then(if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first),
+                    ) { play(hero, Cast.connected) }
+                    PlainButton(if (hero.episode != null) "Díly" else "Verze") {
+                        if (hero.episode != null) onSeries(SeriesRequest(hero.showTitle, null, hero.showTitle, art?.tmdbId))
+                        else onVersions(VersionsRequest(hero.showTitle, null, hero.showTitle, series = false))
+                    }
+                    if (!isTv && !Cast.connected) PlainButton("Do TV") { play(hero, true) }
+                }
+            } else {
+                val t = vm.homePopular.firstOrNull()
+                if (t != null) Hero(
+                    image = t.backdrop, title = t.title,
+                    line = listOf(if (t.type == "tv") "Seriál" else "Film", t.year).filter { it.isNotEmpty() }.joinToString(" · "),
+                    overview = if (wide) t.overview else "", progress = null, wide = wide, side = side,
+                    onAccount = if (wide) null else onAccount,
+                ) {
+                    AmberButton("Najít verze", false, if (wide) Modifier.width(210.dp) else Modifier.weight(1f)) { onChart(t) }
+                } else Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("PvS Cinema", style = MaterialTheme.typography.titleLarge, fontFamily = Wide, modifier = Modifier.weight(1f))
+                    if (!wide) IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
+                }
+            }
+        }
+        if (vm.watching.isNotEmpty()) item(key = "rozkoukane") {
+            HomeRow("Rozkoukané", side, action = "Upravit", onAction = { showAll = true }) {
+                items(vm.watching.take(15), key = { it.key }) { w ->
+                    WideCard(
+                        image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = vm.art[w.key]?.title.orEmpty().ifEmpty { w.showTitle }, sub = watchLine(w),
+                        progress = if (w.done) null else w.progress, busy = busy == w.key, width = if (wide) 220.dp else 168.dp,
+                        onFocus = { focusedKey = w.key },
+                    ) { play(w, Cast.connected) }
+                }
+            }
+        }
+        val favs = FavTitles.list(ctx).filter { vm.showAdult || !it.adult }
+        if (favs.isNotEmpty()) item(key = "oblibene") {
+            HomeRow("Moje filmy a seriály", side, action = "Vše", onAction = { vm.tab = TAB_MOJE }) {
+                items(favs.take(20), key = { it.key }) { t -> PosterTile(t.poster, t.title, if (t.series) "📺" else "🎬", false, wide) { onTitle(t) } }
+            }
+        }
+        if (vm.homeKids.isNotEmpty()) item(key = "deti") {
+            HomeRow("Pro děti", side) {
+                items(vm.homeKids, key = { it.type + it.id }) { t -> PosterTile(t.poster, t.title, "🧸", false, wide) { onChart(t) } }
+            }
+        }
+        if (vm.homePopular.isNotEmpty()) item(key = "popularni") {
+            HomeRow("Teď populární", side, action = "Žebříčky", onAction = { vm.tab = TAB_CHARTS }) {
+                items(vm.homePopular, key = { it.type + it.id }) { t ->
+                    val seen = t.type != "tv" && Watched.hasMovie(ctx, listOf(t.title, t.original), t.year)
+                    PosterTile(t.poster, t.title, if (t.type == "tv") "📺" else "🎬", seen, wide) { onChart(t) }
+                }
+            }
+        }
+        if (vm.tmdbKey.isBlank()) item(key = "klic") {
+            EmptyState(
+                "🎞️", "Plakáty a tipy čekají na klíč",
+                "V Žebříčcích vlož klíč z TMDB a objeví se tu obrázky, řada pro děti a populární filmy.",
+            )
+        } else if (vm.watching.isEmpty() && vm.homePopular.isEmpty()) item(key = "nacitam") {
+            Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                if (vm.homeError == null) CircularProgressIndicator()
+                else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(vm.homeError.orEmpty(), color = cs.error)
+                    TextButton(onClick = { vm.loadHome(true) }) { Text("Zkusit znovu") }
+                }
+            }
+        }
+    }
+    if (showAll) ContinueSheet(vm, onOpen) { showAll = false }
+    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
+}
+
+@Composable
+private fun Hero(
+    image: String, title: String, line: String, overview: String, progress: Float?, wide: Boolean, side: Dp,
+    onAccount: (() -> Unit)?, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val screenH = LocalConfiguration.current.screenHeightDp
+    val h = if (wide) (screenH * 0.56f).coerceIn(230f, 420f).dp else 400.dp
+    Box(Modifier.fillMaxWidth().height(h)) {
+        Backdrop(image, wide, Modifier.matchParentSize())
+        if (onAccount != null) Row(
+            Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("PvS Cinema", style = MaterialTheme.typography.titleMedium, fontFamily = Wide, modifier = Modifier.weight(1f))
+            IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(horizontal = side).padding(bottom = 6.dp)
+                .then(if (wide) Modifier.widthIn(max = 520.dp) else Modifier.fillMaxWidth()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                title, fontFamily = Wide, fontSize = if (wide) 38.sp else 32.sp, lineHeight = if (wide) 42.sp else 36.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onBackground,
+            )
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = cs.onBackground)
+            if (overview.isNotEmpty() && screenH > 480) {
+                Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis, color = cs.onSurfaceVariant)
+            }
+            progress?.let { Progress(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = buttons)
+        }
+    }
+}
+
+/** Velký obrázek, který dole (a na šířku vlevo) přechází do pozadí, aby byl text čitelný. */
+@Composable
+fun Backdrop(image: String, wide: Boolean, modifier: Modifier = Modifier) {
+    val bg = MaterialTheme.colorScheme.background
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        if (image.isNotEmpty()) AsyncImage(
+            model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
+        )
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to bg.copy(alpha = 0.55f), 0.25f to bg.copy(alpha = 0.05f), 0.5f to bg.copy(alpha = 0.35f), 1f to bg)))
+        if (wide) Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to bg.copy(alpha = 0.92f), 0.65f to Color.Transparent)))
+    }
+}
+
+@Composable
+fun Progress(value: Float, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Box(modifier.fillMaxWidth().height(4.dp).background(cs.outlineVariant, RoundedCornerShape(2.dp))) {
+        Box(Modifier.fillMaxWidth(value.coerceIn(0.02f, 1f)).height(4.dp).background(cs.primary, RoundedCornerShape(2.dp)))
+    }
+}
+
+@Composable
+fun AmberButton(label: String, busy: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier.height(50.dp),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+        else Icon(Icons.Filled.PlayArrow, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PlainButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = cs.surfaceContainerHighest, contentColor = cs.onSurface),
+        modifier = modifier.height(50.dp),
+    ) { Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+}
+
+@Composable
+private fun HomeRow(
+    title: String, side: Dp, action: String? = null, onAction: () -> Unit = {},
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    Column(Modifier.padding(top = 18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (action != null) TextButton(onClick = onAction) { Text(action) }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = side, vertical = 4.dp), content = content)
+    }
+}
+
+@Composable
+private fun WideCard(
+    image: String, title: String, sub: String, progress: Float?, busy: Boolean, width: Dp, onFocus: () -> Unit, onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() }.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(width * 9 / 16).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.PlayArrow, null, tint = cs.outline, modifier = Modifier.size(32.dp))
+            if (image.isNotEmpty()) AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            if (busy) CircularProgressIndicator()
+            if (progress != null) Progress(progress, Modifier.align(Alignment.BottomCenter))
+        }
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PosterTile(poster: String, title: String, emoji: String, seen: Boolean, wide: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val w = if (wide) 116.dp else 108.dp
+    Column(Modifier.width(w).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().height(w * 3 / 2).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            Text(emoji, fontSize = 30.sp)
+            if (poster.isNotEmpty()) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            if (seen) WatchedBadge(Modifier.align(Alignment.TopEnd))
+        }
+        Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

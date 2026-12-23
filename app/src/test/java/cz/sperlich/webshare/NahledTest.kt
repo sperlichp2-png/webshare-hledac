@@ -1,0 +1,227 @@
+package cz.sperlich.webshare
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.util.TreeMap
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class NahledTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    private fun save(name: String, b: Bitmap) {
+        val dir = File("build/nahled").apply { mkdirs() }
+        val w = 760
+        val s = if (b.width > w) Bitmap.createScaledBitmap(b, w, b.height * w / b.width, true) else b
+        File(dir, "$name.jpg").outputStream().use { s.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+    }
+
+    private fun draw(v: View): Bitmap {
+        val b = Bitmap.createBitmap(v.width.coerceAtLeast(1), v.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(b))
+        return b
+    }
+
+    private fun views(v: View): List<View> = listOf(v) + ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { views(g.getChildAt(it)) } } ?: emptyList())
+
+    private fun shot(name: String, content: @Composable () -> Unit) {
+        rule.setContent { AppTheme(2, false) { Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) { content() } } }
+        rule.waitForIdle()
+        rule.runOnIdle { save(name, draw(rule.activity.window.decorView)) }
+    }
+
+    /** Jako na televizi: ovladač (bez dotyku), po stisku šipky musí být vidět rámeček. */
+    private fun tvShot(name: String, keys: List<Int>, content: @Composable () -> Unit) {
+        tv()
+        rule.setContent { AppTheme(2, false) { Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) { content() } } }
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val d = rule.activity.window.decorView
+            val info = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(d)
+            info.javaClass.getDeclaredField("mInTouchMode").apply { isAccessible = true }.setBoolean(info, false)
+            android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnTouchModeChanged", Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(d.viewTreeObserver, false)
+        }
+        rule.runOnUiThread { rule.activity.window.decorView.requestFocus(View.FOCUS_DOWN) }
+        rule.waitForIdle()
+        keys.forEach { k ->
+            rule.runOnUiThread {
+                val d = rule.activity.window.decorView
+                d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+                d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            }
+            rule.waitForIdle()
+        }
+        val f = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes()
+        println("OVLADAC $name dotyk=${rule.activity.window.decorView.isInTouchMode} vybrano=${f.map { it.boundsInRoot }}")
+        var amber = 0
+        rule.runOnIdle {
+            val b = draw(rule.activity.window.decorView)
+            save(name, b)
+            for (x in 0 until b.width step 2) for (y in 0 until b.height step 2) if (b.getPixel(x, y) == 0xFFFFC24B.toInt()) amber++
+        }
+        println("OVLADAC body $name: $amber")
+    }
+
+    private fun tv() = org.robolectric.Shadows.shadowOf(app.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager)
+        .setCurrentModeType(android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+
+    private fun file(id: String, n: String) = WsFile(id, n, "mkv", 1_500_000_000L, "")
+    private val eps = (1..8).map { Item.of(file("e$it", "Nocni.vlak.S02E%02d.1080p.CZ.dabing.mkv".format(it))) }
+
+    private fun vm(): MainViewModel {
+        WatchStore.save(app, listOf(
+            Watch("e4", "Nocni.vlak.S02E04.1080p.CZ.mkv", "Noční vlak S02E04", "", "mkv", 1, 1_400_000, 2_600_000, 9),
+            Watch("m1", "Majak (2019) CZ dabing.mkv", "Maják", "", "mkv", 1, 2_000_000, 5_000_000, 8),
+            Watch("h7", "Hlubina S01E07 CZ.mkv", "Hlubina S01E07", "", "mkv", 1, 0, 0, 7, done = true),
+        ))
+        val v = MainViewModel(app)
+        val t = { i: Int, n: String, k: String -> TmdbItem(i, k, n, n, "2024", "", "", "", 7.5, 100, emptyList()) }
+        v.homeKids.addAll(listOf(t(1, "Myška Fanka", "tv"), t(2, "Drak Bublina", "movie"), t(3, "Měsíček", "tv"), t(4, "Kocour Zrzek", "tv")))
+        v.homePopular.addAll(listOf(t(5, "Poslední sníh", "movie"), t(6, "Závěj", "tv"), t(7, "Jízdní řád", "movie")))
+        return v
+    }
+
+    @Composable
+    private fun Home(v: MainViewModel) = HomeTab(v, {}, {}, {}, {}, {}, {})
+
+    @Composable
+    private fun Serial() = SeriesPage(
+        "Noční vlak", null, false, null, emptyList(), {}, FavTitle(true, "Noční vlak", "Noční vlak"), "Pokračovat 4. dílem", false, {},
+        mapOf(1 to Triple(emptyList(), TreeMap(eps.take(3).associate { it.episode!!.second to listOf(it) }), 3), 2 to Triple(emptyList(), TreeMap(eps.associate { it.episode!!.second to listOf(it) }), 8)),
+        2, {}, false, mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), vm().watching.first(), {}, {}, { _, _ -> },
+    )
+
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { val v = vm(); tvShot("2-domu-tv", listOf(20, 20, 22)) { Home(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun serialTelefon() = shot("3-serial-telefon") { Serial() }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() = tvShot("4-serial-tv", listOf(20, 22, 22)) { Serial() }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hledani() { val v = vm(); shot("5-hledat") { SearchScreen(v, {}, {}, {}, {}) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucet() { val v = vm(); shot("6-ucet") { AccountScreen(v) } }
+
+    private fun prehravac(name: String) {
+        val i = Intent(app, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_URL, "http://127.0.0.1:9/x.mkv")
+            .putExtra(PlayerActivity.EXTRA_TITLE, "Noční vlak S02E04").putExtra(PlayerActivity.EXTRA_NAME, "Nocni.vlak.S02E04.mkv")
+            .putExtra(PlayerActivity.EXTRA_IDENT, "e4")
+        val c = Robolectric.buildActivity(PlayerActivity::class.java, i).create().start().resume().visible()
+        val a = c.get()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700))
+        val root = a.window.decorView
+        views(root).filterIsInstance<androidx.media3.ui.PlayerView>().first().showController()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700))
+        save(name, draw(root))
+        assertTrue(a.findViewById<View>(R.id.pvs_actions) != null)
+        c.pause().stop().destroy()
+    }
+
+    @Test @Config(qualifiers = "cs-w844dp-h390dp-land-xhdpi") fun prehravacTelefon() = prehravac("7-prehravac")
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun prehravacVyska() = prehravac("8-prehravac-vyska")
+
+    @Test fun jednaKartaNaSerial() {
+        WatchStore.save(app, emptyList())
+        fun w(id: String, n: String, t: Long) = Watch(id, n, n, "", "mkv", 1, 60_000, 600_000, t)
+        WatchStore.upsert(app, w("a", "Nocni vlak S01E01.mkv", 1))
+        WatchStore.upsert(app, w("b", "Nocni vlak S01E02.mkv", 2))
+        assertEquals(listOf("b"), WatchStore.list(app).map { it.ident })
+        WatchStore.finish(app, w("b", "Nocni vlak S01E02.mkv", 3))
+        assertTrue(WatchStore.list(app).single().done)
+        WatchStore.finish(app, w("f", "Majak 2019.mkv", 3))
+        assertEquals(1, WatchStore.list(app).size)
+    }
+
+    @Test fun synchronizace() {
+        val prefs = app.getSharedPreferences("synchronizace", Context.MODE_PRIVATE)
+        fun wipe() { Watched.replace(app, emptySet()); WatchStore.save(app, emptyList()); FavTitles.save(app, emptyList()); prefs.edit().clear().commit() }
+        wipe()
+        Watched.replace(app, setOf("e:x|1|1"))
+        FavTitles.save(app, listOf(FavTitle(true, "Vlak", "Vlak")))
+        val phone = Sync.export(app)
+        wipe() // „televize“
+        Watched.replace(app, setOf("e:x|1|2"))
+        var tv = Sync.merge(app, phone)
+        assertEquals(setOf("e:x|1|1", "e:x|1|2"), Watched.raw(app))
+        assertEquals(1, FavTitles.read(app).size)
+        Thread.sleep(5)
+        // smazání se přenese a položka se nevrátí ze staršího stavu
+        FavTitles.save(app, emptyList())
+        tv = Sync.merge(app, phone)
+        assertEquals(0, FavTitles.read(app).size)
+        assertFalse(tv.getJSONObject("tit").getJSONObject("tv:vlak|").has("v"))
+    }
+
+    @Test fun ikony() {
+        for (id in listOf(androidx.media3.ui.R.drawable.exo_styled_controls_play, androidx.media3.ui.R.drawable.exo_styled_controls_pause)) {
+            val v = android.util.TypedValue()
+            app.resources.getValue(id, v, true)
+            println("OVLADAC ikona ${v.string}")
+        }
+    }
+
+    @Test fun dospeleSeNezapisuje() {
+        WatchStore.save(app, emptyList())
+        Watched.replace(app, emptySet())
+        val s = Storage(app)
+        val item = Item.of(file("nevinny", "Letni.video.2020.mkv"))
+        s.showAdult = false
+        assertFalse(playerIntent(app, item, "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, true))
+        assertTrue(playerIntent(app, Item.of(file("z", "a.mkv").copy(adult = true)), "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, false))
+        s.setPin("1234")
+        s.showAdult = true
+        assertTrue(playerIntent(app, item, "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, false))
+        s.showAdult = false
+        WatchStore.upsert(app, Watch("p", "Some.porn.video.mkv", "x", "", "mkv", 1, 60_000, 600_000, 1))
+        WatchStore.finish(app, Watch("p", "Some.porn.S01E01.mkv", "x", "", "mkv", 1, 0, 0, 1))
+        Watched.mark(app, "p", "Some.porn.video.mkv")
+        assertTrue(WatchStore.list(app).isEmpty() && Watched.raw(app).isEmpty())
+    }
+
+    @Test fun parovani() {
+        Pairing.forgetAll(app)
+        val key = "k".repeat(48)
+        assertFalse(Pairing.allowed(app, key))
+        val code = Pairing.start()!!
+        assertFalse(Pairing.finish(app, "x$code", key, "Telefon"))
+        assertTrue(Pairing.finish(app, code, key, "Telefon"))
+        assertTrue(Pairing.allowed(app, key))
+        assertFalse(Pairing.allowed(app, "jiny"))
+        assertFalse(Pairing.allowed(app, null))
+    }
+
+    @Test fun pin() {
+        val s = Storage(app)
+        s.pinHash = ""
+        s.showAdult = true
+        assertFalse(s.showAdult)
+        s.setPin("1234")
+        s.showAdult = true
+        assertTrue(s.showAdult && s.checkPin("1234") && !s.checkPin("4321"))
+        s.showAdult = false
+        assertFalse(s.showAdult)
+    }
+}

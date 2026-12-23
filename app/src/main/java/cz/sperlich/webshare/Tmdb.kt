@@ -166,7 +166,7 @@ class Tmdb(private val key: String) {
         return joined
     }
 
-    class TvInfo(val title: String, val titles: List<String>, val seasons: List<Int>, val poster: String = "")
+    class TvInfo(val title: String, val titles: List<String>, val seasons: List<Int>, val poster: String = "", val backdrop: String = "", val rating: Double = 0.0)
 
     fun findTv(query: String): List<TmdbItem> = page("search/tv", mapOf("query" to query), 1, "tv").first
 
@@ -195,7 +195,7 @@ class Tmdb(private val key: String) {
             }
         }
         if (titles.isEmpty()) throw TmdbException("Seriál bez názvu")
-        return TvInfo(name.ifEmpty { titles.first() }, titles.toList(), seasons, img(d.str("poster_path"), "w342"))
+        return TvInfo(name.ifEmpty { titles.first() }, titles.toList(), seasons, img(d.str("poster_path"), "w342"), img(d.str("backdrop_path"), "w780"), d.optDouble("vote_average", 0.0).let { if (it.isNaN()) 0.0 else it })
     }
 
     /** Díly série: číslo → (český název, adresa obrázku). */

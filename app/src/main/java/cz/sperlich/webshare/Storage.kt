@@ -69,23 +69,52 @@ class Storage(ctx: Context) {
             return id
         }
 
+    /** Otisk PINu pro 18+ (prázdný = PIN není nastavený a obsah pro dospělé je vypnutý). */
+    var pinHash: String
+        get() = prefs.getString("pin18", "") ?: ""
+        set(v) { prefs.edit().putString("pin18", v).apply() }
+
+    fun checkPin(pin: String) = pinHash.isNotEmpty() && hashPin(pin) == pinHash
+
+    fun setPin(pin: String) { pinHash = hashPin(pin) }
+
+    /** 18+ se odemyká PINem jen na čas, pak se samo zamkne. */
     var showAdult: Boolean
-        get() = prefs.getBoolean("zobrazit_erotiku", true)
-        set(v) {
-            prefs.edit().putBoolean("zobrazit_erotiku", v).apply()
-        }
+        get() = pinHash.isNotEmpty() && System.currentTimeMillis() < adultUntil
+        set(v) { adultUntil = if (v) System.currentTimeMillis() + ADULT_MS else 0L }
+
+    companion object {
+        /** Je právě odemčené 18+? */
+        val adultUnlocked: Boolean get() = System.currentTimeMillis() < adultUntil
+
+        fun favOf(o: JSONObject) = WsFile(
+            ident = o.optString("ident"), name = o.optString("name"), type = o.optString("type"), size = o.optLong("size"),
+            img = o.optString("img"), positive = o.optInt("pos"), negative = o.optInt("neg"), password = o.optBoolean("pw"),
+            adult = o.optBoolean("adult"), folder = o.optString("folder"),
+        )
+
+        fun favJson(f: WsFile): JSONObject = JSONObject()
+            .put("ident", f.ident).put("name", f.name).put("type", f.type).put("size", f.size)
+            .put("img", f.img).put("pos", f.positive).put("neg", f.negative).put("pw", f.password)
+            .put("adult", f.adult).put("folder", f.folder)
+
+        private const val ADULT_MS = 2 * 3600_000L
+        @Volatile private var adultUntil = 0L
+        fun hashPin(pin: String): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("pvs18:$pin".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
 
     /** 0 = podle systému, 1 = světlý, 2 = tmavý */
     var themeMode: Int
-        get() = prefs.getInt("motiv", 0)
+        get() = prefs.getInt("motiv2", 2)
         set(v) {
-            prefs.edit().putInt("motiv", v).apply()
+            prefs.edit().putInt("motiv2", v).apply()
         }
 
     var dynamicColor: Boolean
-        get() = prefs.getBoolean("barvy_tapeta", true)
+        get() = prefs.getBoolean("barvy_tapeta2", false)
         set(v) {
-            prefs.edit().putBoolean("barvy_tapeta", v).apply()
+            prefs.edit().putBoolean("barvy_tapeta2", v).apply()
         }
 
     // ---------- složky oblíbených ----------
@@ -129,33 +158,12 @@ class Storage(ctx: Context) {
     // ---------- oblíbené ----------
     fun favorites(): List<WsFile> {
         val arr = JSONArray(prefs.getString("oblibene", "[]") ?: "[]")
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            WsFile(
-                ident = o.optString("ident"),
-                name = o.optString("name"),
-                type = o.optString("type"),
-                size = o.optLong("size"),
-                img = o.optString("img"),
-                positive = o.optInt("pos"),
-                negative = o.optInt("neg"),
-                password = o.optBoolean("pw"),
-                adult = o.optBoolean("adult"),
-                folder = o.optString("folder"),
-            )
-        }.filter { it.ident.isNotEmpty() }
+        return List(arr.length()) { i -> favOf(arr.getJSONObject(i)) }.filter { it.ident.isNotEmpty() }
     }
 
     fun saveFavorites(list: List<WsFile>) {
         val arr = JSONArray()
-        list.forEach { f ->
-            arr.put(
-                JSONObject()
-                    .put("ident", f.ident).put("name", f.name).put("type", f.type).put("size", f.size)
-                    .put("img", f.img).put("pos", f.positive).put("neg", f.negative).put("pw", f.password)
-                    .put("adult", f.adult).put("folder", f.folder)
-            )
-        }
+        list.forEach { arr.put(favJson(it)) }
         prefs.edit().putString("oblibene", arr.toString()).apply()
     }
 }

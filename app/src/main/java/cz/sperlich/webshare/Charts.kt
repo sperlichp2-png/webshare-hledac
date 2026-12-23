@@ -115,7 +115,7 @@ fun ChartsScreen(vm: MainViewModel, onOpen: (TmdbItem) -> Unit) {
             Column(
                 Modifier.fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)),
+                        cs.background,
                         RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                     )
                     .padding(top = 12.dp, bottom = 4.dp),

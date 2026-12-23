@@ -38,6 +38,13 @@ enum class Sort(val label: String, val api: String) {
     SMALL("Nejmenší", "smallest"),
 }
 
+const val TAB_SEARCH = 0
+const val TAB_CHARTS = 1
+const val TAB_MOJE = 2
+const val TAB_FILES = 3
+const val TAB_ACCOUNT = 4
+const val TAB_HOME = 5
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val PAGE = 100
@@ -81,7 +88,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     // ---------- navigace a vzhled ----------
-    var tab by mutableIntStateOf(0)
+    var tab by mutableIntStateOf(TAB_HOME)
     var focusSearch by mutableStateOf(false)
     // Otevřená okna drží ViewModel, ať se po návratu z přehrávače nezavřou ani při znovuvytvoření obrazovky.
     var detail by mutableStateOf<Item?>(null)
@@ -113,15 +120,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         search(q)
     }
 
-    var showAdult by mutableStateOf(store.showAdult)
+    init {
+        Private.clean(app)
+        store.showAdult = false // po otevření appky je 18+ vždy zamčené
+    }
+    var showAdult by mutableStateOf(false)
         private set
+
+    /** Po návratu do appky: vypršelo odemčení 18+? */
+    fun recheckAdult() {
+        if (showAdult && !store.showAdult) setAdultVisible(false)
+    }
 
     fun categories(): List<Cat> = Cat.entries.filter { showAdult || it != Cat.EROTIKA }
 
     fun setAdultVisible(on: Boolean) {
         showAdult = on
         store.showAdult = on
-        if (!on && cat == Cat.EROTIKA) selectCat(Cat.VIDEO)
+        if (!on) {
+            // Po zamčení nesmí na obrazovce zůstat ani poslední hledání.
+            clearSearch()
+            tvMatches.clear()
+            detail = null
+            versionsReq = null
+            seriesReq = null
+            if (cat == Cat.EROTIKA) selectCat(Cat.VIDEO)
+        }
     }
 
     /** Technické údaje souborů (jazyk zvuku, rozlišení) – pro nabídku verzí jako v Kodi. */
@@ -130,6 +154,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Rozkoukané filmy a díly (Pokračovat v přehrávání). */
     val watching = mutableStateListOf<Watch>().apply { addAll(WatchStore.list(app)) }
+
+    /** Znovu načte seznamy z úložiště (změnila je synchronizace). */
+    fun reloadLists() {
+        reloadWatching()
+        favorites.clear()
+        favorites.addAll(store.favorites())
+        folders.clear()
+        folders.addAll(store.folders())
+    }
 
     fun reloadWatching() {
         watching.clear()
@@ -444,6 +477,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } finally {
                     availSem.release()
                 }
+            }
+        }
+    }
+
+    // ---------- domovská obrazovka ----------
+    val homeKids = mutableStateListOf<TmdbItem>()
+    val homePopular = mutableStateListOf<TmdbItem>()
+    var homeError by mutableStateOf<String?>(null)
+        private set
+    private var homeJob: Job? = null
+    private var homeKey = ""
+    val art = mutableStateMapOf<String, Art>()
+    private val artAsked = HashSet<String>()
+
+    private fun <T> mix(a: List<T>, b: List<T>): List<T> =
+        (0 until maxOf(a.size, b.size)).flatMap { listOfNotNull(a.getOrNull(it), b.getOrNull(it)) }
+
+    fun loadHome(force: Boolean = false) {
+        val key = tmdbKey
+        if (key.isBlank() || (!force && homeKey == key && homePopular.isNotEmpty())) return
+        if (homeJob?.isActive == true && homeKey == key) return
+        homeKey = key
+        homeError = null
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
+            val t = tmdb
+            try {
+                val (kids, popular) = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val a = async { t.chart("tv", "kids", 0, 1).first }
+                        val b = async { t.chart("movie", "kids", 0, 1).first }
+                        val c = async { t.chart("movie", "trending", 0, 1).first }
+                        val d = async { t.chart("tv", "trending", 0, 1).first }
+                        mix(a.await(), b.await()).filter { it.poster.isNotEmpty() }.take(24) to
+                            mix(c.await(), d.await()).filter { it.poster.isNotEmpty() }.take(24)
+                    }
+                }
+                homeKids.clear(); homeKids.addAll(kids.distinctBy { it.type + it.id })
+                homePopular.clear(); homePopular.addAll(popular.distinctBy { it.type + it.id })
+                // Tituly, které na Webshare nejsou, z řad postupně zmizí.
+                val sem = kotlinx.coroutines.sync.Semaphore(3)
+                (homeKids + homePopular).distinctBy { it.type + it.id }.forEach { item ->
+                    launch {
+                        sem.acquire()
+                        try {
+                            val n = withContext(Dispatchers.IO) { countOnWebshare(item) }
+                            chartAvail[item.type + item.id] = n
+                            if (n == 0) {
+                                homeKids.removeAll { it.id == item.id && it.type == item.type }
+                                homePopular.removeAll { it.id == item.id && it.type == item.type }
+                            }
+                        } catch (e: WebshareException) {
+                            // neověřeno – nechat
+                        } finally {
+                            sem.release()
+                        }
+                    }
+                }
+            } catch (e: TmdbException) {
+                homeError = e.message
+                homeKey = ""
+            }
+        }
+    }
+
+    /** Obrázek k rozkoukanému titulu. */
+    fun loadArt(w: Watch) {
+        if (tmdbKey.isBlank() || !artAsked.add(w.key)) return
+        val t = tmdb
+        viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    val q = normTitle(w.showTitle)
+                    val series = w.episode != null
+                    val list = if (series) t.findTv(w.showTitle) else t.page("search/movie", mapOf("query" to w.showTitle), 1, "movie").first
+                    val same = list.filter { normTitle(it.title) == q || normTitle(it.original) == q }
+                    val year = NameParser.year(w.name)?.toString()
+                    (if (!series && year != null) same.firstOrNull { it.year == year } else null) ?: same.firstOrNull()
+                }
+                if (found != null) art[w.key] = Art(found.poster, found.backdrop, found.overview, found.id, found.title)
+            } catch (e: TmdbException) {
+                artAsked.remove(w.key)
             }
         }
     }

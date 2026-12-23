@@ -125,28 +125,17 @@ object Cast {
             )
         } else if (nearEnd) {
             pozice.remove(m.ident).apply()
-            WatchStore.remove(ctx, m.ident)
+            WatchStore.finish(ctx, Watch(m.ident, m.name.ifEmpty { m.title }, m.title, m.img, m.type, m.size, 0L, dur, now))
+            Watched.mark(ctx, m.ident, m.name.ifEmpty { m.title })
         }
     }
     val onTvApp: Boolean get() = tv != null
     val currentTv: TvTarget? get() = if (connected) tv else null
     private val scope = MainScope()
     private var pollJob: Job? = null
-    private val tvHttp = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    private suspend fun tvCall(path: String, body: JSONObject?): JSONObject? = withContext(Dispatchers.IO) {
-        val t = tv ?: return@withContext null
-        try {
-            val req = Request.Builder().url("http://${t.host}:${t.port}$path").apply {
-                if (body != null) post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            }.build()
-            tvHttp.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
-        } catch (e: Exception) {
-            null
-        }
+    private suspend fun tvCall(path: String, body: JSONObject?): JSONObject? {
+        val t = tv ?: return null
+        return TvLink.call(t, path, body)
     }
 
     private fun tvCmd(cmd: String, value: Any? = null) {
@@ -154,7 +143,8 @@ object Cast {
     }
 
     /** Pustí video ve PvS Cinema na televizi. */
-    fun playOnTvApp(t: TvTarget, m: CastMedia) {
+    fun playOnTvApp(t: TvTarget, media: CastMedia) {
+        val m = media.copy(adult = Private.noTrace(media.name.ifEmpty { media.title }, media.adult))
         // Případné vysílání přes Chromecast ukončit.
         if (client != null) {
             try {
@@ -172,9 +162,8 @@ object Cast {
         connecting = true
         showRemote = true
         scope.launch {
-            val r = tvCall(
-                "/play",
-                JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
+            val r = TvLink.call(
+                t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
                     .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
                     .put("size", m.size).put("adult", m.adult),
             )
@@ -187,7 +176,8 @@ object Cast {
             } else {
                 tv = null
                 connected = false
-                message = "Televize neodpovídá. Je zapnutá a je na ní nainstalovaný PvS Cinema?"
+                showRemote = r?.optBoolean("pair") != true
+                message = if (r?.optBoolean("pair") == true) null else "Televize neodpovídá. Je zapnutá a je na ní nainstalovaný PvS Cinema?"
             }
         }
     }
@@ -213,6 +203,16 @@ object Cast {
                         buffering = s.optBoolean("buffering")
                         position = s.optLong("pos")
                         s.optLong("dur").takeIf { it > 0 }?.let { duration = it }
+                        // Televize mohla sama přejít na další díl – průběh patří jemu.
+                        val id = s.optString("ident")
+                        val cur = currentMedia
+                        if (id.isNotEmpty() && cur != null && id != cur.ident) {
+                            currentMedia = cur.copy(
+                                ident = id, title = s.optString("title"), name = s.optString("name"), img = s.optString("img"),
+                                type = s.optString("type"), size = s.optLong("size"),
+                            )
+                            duration = s.optLong("dur")
+                        }
                         recordWatch(position, duration)
                     } else {
                         hasMedia = false
@@ -331,7 +331,7 @@ object Cast {
 
     private fun playChromecast(route: MediaRouter.RouteInfo?, media: CastMedia) {
         message = null
-        pending = media
+        pending = media.copy(adult = Private.noTrace(media.name.ifEmpty { media.title }, media.adult))
         val session = castContext?.sessionManager?.currentCastSession
         if (session != null && session.isConnected && (route == null || route.isSelected)) {
             load()

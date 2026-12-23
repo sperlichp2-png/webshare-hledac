@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vlastní ovládání přehrávače (nahrazuje výchozí rozvržení Media3). -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <View
+        android:id="@id/exo_controls_background"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#94080B0E" />
+
+    <LinearLayout
+        android:id="@id/exo_center_controls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@id/exo_rew"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="@drawable/pvs_round"
+            android:contentDescription="Zpět o 10 sekund"
+            android:scaleType="center"
+            android:src="@drawable/pvs_back10" />
+
+        <ImageButton
+            android:id="@id/exo_play_pause"
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_marginStart="44dp"
+            android:layout_marginEnd="44dp"
+            android:background="@drawable/pvs_play_bg"
+            android:contentDescription="Přehrát nebo pozastavit"
+            android:padding="20dp"
+            android:scaleType="fitCenter"
+            android:tint="#17130A" />
+
+        <ImageButton
+            android:id="@id/exo_ffwd"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="@drawable/pvs_round"
+            android:contentDescription="Vpřed o 10 sekund"
+            android:scaleType="center"
+            android:src="@drawable/pvs_fwd10" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/pvs_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@id/exo_position"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#F1F3F0"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <androidx.media3.ui.DefaultTimeBar
+                android:id="@id/exo_progress"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                app:bar_height="5dp"
+                app:buffered_color="#8096A3A6"
+                app:played_color="#FFC24B"
+                app:scrubber_color="#FFC24B"
+                app:scrubber_disabled_size="0dp"
+                app:scrubber_dragged_size="24dp"
+                app:scrubber_enabled_size="16dp"
+                app:touch_target_height="40dp"
+                app:unplayed_color="#4A575C" />
+
+            <TextView
+                android:id="@id/exo_duration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#F1F3F0"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/pvs_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+</merge>

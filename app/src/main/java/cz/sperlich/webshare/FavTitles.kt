@@ -53,36 +53,41 @@ object FavTitles {
 
     fun list(ctx: Context): List<FavTitle> {
         version.intValue
+        return read(ctx)
+    }
+
+    fun read(ctx: Context): List<FavTitle> {
         val arr = try {
             JSONArray(prefs(ctx).getString(KEY, "[]") ?: "[]")
         } catch (e: Exception) {
             JSONArray()
         }
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            FavTitle(
-                o.optBoolean("series"), o.optString("title"), o.optString("query"),
-                o.optInt("tmdb", 0).takeIf { it > 0 }, o.optString("poster"), o.optString("year"),
-                o.optString("original"), o.optBoolean("adult"),
-            )
-        }
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { of(it) } }
     }
+
+    fun of(o: JSONObject) = FavTitle(
+        o.optBoolean("series"), o.optString("title"), o.optString("query"),
+        o.optInt("tmdb", 0).takeIf { it > 0 }, o.optString("poster"), o.optString("year"),
+        o.optString("original"), o.optBoolean("adult"),
+    )
+
+    fun json(t: FavTitle): JSONObject = JSONObject().put("series", t.series).put("title", t.title).put("query", t.query)
+        .put("tmdb", t.tmdbId ?: 0).put("poster", t.poster).put("year", t.year)
+        .put("original", t.original).put("adult", t.adult)
 
     fun has(ctx: Context, t: FavTitle) = list(ctx).any { it.key == t.key }
 
     fun toggle(ctx: Context, t: FavTitle) {
-        val old = list(ctx)
-        val new = if (old.any { it.key == t.key }) old.filter { it.key != t.key } else listOf(t) + old
+        val old = read(ctx)
+        save(ctx, if (old.any { it.key == t.key }) old.filter { it.key != t.key } else listOf(t) + old)
+    }
+
+    /** Volá i synchronizace z pozadí – překreslení se proto řeší na hlavním vlákně. */
+    fun save(ctx: Context, list: List<FavTitle>) {
         val arr = JSONArray()
-        new.forEach {
-            arr.put(
-                JSONObject().put("series", it.series).put("title", it.title).put("query", it.query)
-                    .put("tmdb", it.tmdbId ?: 0).put("poster", it.poster).put("year", it.year)
-                    .put("original", it.original).put("adult", it.adult)
-            )
-        }
+        list.forEach { arr.put(json(it)) }
         prefs(ctx).edit().putString(KEY, arr.toString()).apply()
-        version.intValue++
+        android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
     }
 }
 
