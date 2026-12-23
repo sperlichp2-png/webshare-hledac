@@ -40,7 +40,7 @@ enum class NextMode(val short: String, val title: String, val detail: String, va
 }
 
 suspend fun playFromStart(ctx: Context, vm: MainViewModel, w: Watch, tv: Boolean): CastMedia? {
-    ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit().remove(w.ident).commit()
+    Profile.positions(ctx).edit().remove(w.ident).commit()
     return playWatch(ctx, vm, w.copy(done = false, pos = 0L), tv)
 }
 

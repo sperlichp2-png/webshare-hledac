@@ -232,36 +232,53 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
     }
 
     // ---------- moje soubory ----------
-    /** Vlastní soubory a složky v dané cestě ("/" = kořen). sortBy: name, size, downloads, created */
-    fun myFiles(path: String, sortBy: String, sortOrder: String): MyListing {
-        val root = call(
-            "files", mapOf(
-                "path" to path, "sort_by" to sortBy, "sort_order" to sortOrder,
-                "limit" to "300", "offset" to "0",
+    /**
+     * Vlastní soubory a složky v dané cestě („/“ = kořen). sortBy: name, size, downloads, created.
+     * Soukromé a veřejné jsou dva oddělené stromy; bez parametru private vrací Webshare jen veřejné.
+     */
+    fun myFiles(path: String, private: Boolean, sortBy: String, sortOrder: String): MyListing {
+        val folders = ArrayList<WsFolder>()
+        val files = ArrayList<WsFile>()
+        val page = 300
+        for (n in 0 until 10) {
+            val root = call(
+                "files", mapOf(
+                    "path" to path, "private" to flag(private), "sort_by" to sortBy, "sort_order" to sortOrder,
+                    "limit" to "$page", "offset" to "${n * page}",
+                )
             )
-        )
-        val folders = root.children("folder").filter { it.text("removed") != "1" }.map {
-            WsFolder(it.text("ident"), it.text("name"), it.text("path"))
-        }.filter { it.name.isNotEmpty() }
-        val files = root.children("file").filter { it.text("removed") != "1" }.map { f ->
-            WsFile(
-                ident = f.text("ident"),
-                name = f.text("name"),
-                type = f.text("type").lowercase().ifEmpty { f.text("name").substringAfterLast('.', "").lowercase() },
-                size = f.text("size").toLongOrNull() ?: 0L,
-                img = "",
-                password = f.text("password") == "1",
-            )
-        }.filter { it.ident.isNotEmpty() }
-        return MyListing(folders, files)
+            val d = root.children("folder")
+            val f = root.children("file")
+            folders += d.filter { it.text("removed") != "1" }.map { WsFolder(it.text("ident"), it.text("name"), it.text("path")) }.filter { it.name.isNotEmpty() }
+            files += f.filter { it.text("removed") != "1" }.map {
+                WsFile(
+                    ident = it.text("ident"), name = it.text("name"),
+                    type = it.text("type").lowercase().ifEmpty { it.text("name").substringAfterLast('.', "").lowercase() },
+                    size = it.text("size").toLongOrNull() ?: 0L, img = "", password = it.text("password") == "1",
+                )
+            }.filter { it.ident.isNotEmpty() }
+            if (d.size + f.size < page) break
+        }
+        return MyListing(folders.distinctBy { it.ident.ifEmpty { it.name } }, files.distinctBy { it.ident })
     }
 
+    private fun flag(on: Boolean) = if (on) "1" else "0"
+
     fun createFolder(path: String, private: Boolean) {
-        call("create_folder", mapOf("path" to path, "private" to if (private) "1" else "0"))
+        call("create_folder", mapOf("path" to path, "private" to flag(private)))
     }
 
     fun removeFile(ident: String) {
         call("remove_file", mapOf("ident" to ident))
+    }
+
+    fun renameFile(ident: String, name: String) {
+        call("rename_file", mapOf("ident" to ident, "name" to name))
+    }
+
+    /** Přesune soubor nebo složku. dest = cílová složka. */
+    fun moveFile(src: String, srcPrivate: Boolean, dest: String, destPrivate: Boolean) {
+        call("move_file", mapOf("src" to src, "src_private" to flag(srcPrivate), "dest" to dest.trimEnd('/') + "/", "dest_private" to flag(destPrivate)))
     }
 
     /** Nahraje soubor na Webshare do složky [folder] (cesta). Vrátí ident nového souboru. */
@@ -282,9 +299,9 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
 
         fun attempt(field: String): String {
             val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-                .addFormDataPart("name", name)
+                .addFormDataPart("name", java.net.URLEncoder.encode(name, "UTF-8"))
                 .addFormDataPart("wst", token)
-                .addFormDataPart("folder", folder)
+                .addFormDataPart("folder", java.net.URLEncoder.encode(folder.trimEnd('/') + "/", "UTF-8"))
                 .addFormDataPart("private", if (private) "1" else "0")
                 .addFormDataPart("adult", "0")
                 .addFormDataPart("total", size.toString())

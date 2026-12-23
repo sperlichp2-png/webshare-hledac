@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -159,6 +160,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SEARCH = "cz.sperlich.webshare.HLEDAT"
         const val ACTION_FAVORITES = "cz.sperlich.webshare.OBLIBENE"
         const val ACTION_UPDATE = "cz.sperlich.webshare.AKTUALIZOVAT"
+        const val ACTION_NEWS = "cz.sperlich.webshare.NOVINKY"
         const val ACTION_VOICE_PLAY = "cz.sperlich.webshare.HLAS_PUSTIT"
     }
 
@@ -223,7 +225,7 @@ class MainActivity : ComponentActivity() {
                 android.view.KeyEvent.KEYCODE_SEARCH, android.view.KeyEvent.KEYCODE_VOICE_ASSIST, android.view.KeyEvent.KEYCODE_ASSIST,
             )
         ) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) vm.voiceRequest++
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && !Profile.kids(this)) vm.voiceRequest++
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -245,6 +247,7 @@ class MainActivity : ComponentActivity() {
         }
         Cast.init(this)
         if (isTvDevice(this)) TvReceiverService.start(this)
+        window.decorView.postDelayed({ Hlidac.schedule(applicationContext) }, 5000)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
@@ -268,9 +271,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: Intent?) {
+        if (i?.action == WatchNext.ACTION) {
+            val p = Profile.of(i.getStringExtra(WatchNext.EXTRA_PROFILE))
+            // Z dětského profilu se plochou televize nedá utéct k dospělým.
+            if (p == Profile.DETI || !Profile.kids(this)) {
+                WatchStore.list(Profile.fix(this, p)).firstOrNull { it.key == i.getStringExtra(WatchNext.EXTRA_KEY) }?.let { vm.playNow = it to p }
+            }
+            return
+        }
+        if (Profile.kids(this) && i?.action in setOf(Intent.ACTION_SEND, ACTION_FAVORITES, ACTION_VOICE_PLAY, ACTION_SEARCH)) {
+            Toast.makeText(this, "Je zapnutý dětský profil. Nejdřív přepni na dospělé.", Toast.LENGTH_LONG).show()
+            return
+        }
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
             ACTION_FAVORITES -> vm.tab = 2
+            ACTION_NEWS -> vm.tab = TAB_HOME
             ACTION_VOICE_PLAY -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.voicePlay = it }
             ACTION_UPDATE -> lifecycleScope.launch {
                 Updater.check()
@@ -294,7 +310,7 @@ private val TABS = listOf(
     Tab(TAB_FILES, "Soubory", Icons.Filled.List),
 )
 private val ACCOUNT_TAB = Tab(TAB_ACCOUNT, "Účet", Icons.Filled.Settings)
-private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && tab == TAB_HISTORY)
+private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && (tab == TAB_HISTORY || tab == TAB_WATCHING))
 
 @Composable
 fun App(vm: MainViewModel) {
@@ -334,6 +350,15 @@ fun App(vm: MainViewModel) {
             }
         }
     }
+    val kids = Profile.kids(ctx)
+    var castNow by remember { mutableStateOf<CastMedia?>(null) }
+    LaunchedEffect(vm.playNow) {
+        vm.playNow?.let { (w, p) ->
+            castNow = playWatch(Profile.fix(ctx, p), vm, w, Cast.connected)
+            vm.playNow = null
+        }
+    }
+    castNow?.let { m -> CastPicker(m) { castNow = null } }
     val voiceScope = rememberCoroutineScope()
     val isTv = isTvDevice(ctx)
     // 🎤 pro telefon: hledá a ovládá přímo v telefonu (nebo to, co hraje přes Chromecast).
@@ -402,12 +427,17 @@ fun App(vm: MainViewModel) {
             )
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
+            TAB_WATCHING -> Column { MojeSwitch(vm); HlidaneScreen(vm, openTitle) }
             TAB_FILES -> MyFilesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
         } }
     }
 
-    if (wide) {
+    if (kids) KidsHome(
+        vm, onTitle = { t -> openTitle(t); versions = versions?.copy(autoPlay = if (Cast.connected) "tv" else "phone") },
+        onChart = { t -> openChart(t); versions = versions?.copy(autoPlay = if (Cast.connected) "tv" else "phone") },
+        onPlay = { vm.playNow = it to Profile.DETI },
+    ) else if (wide) {
         // Na šířku a na tabletu: boční navigace, výsledky ve více sloupcích.
         Row(Modifier.fillMaxSize()) {
             NavigationRail(
@@ -419,12 +449,15 @@ fun App(vm: MainViewModel) {
                     )
                 }
             ) {
-                Spacer(Modifier.height(8.dp))
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(4.dp))
                 (TABS + ACCOUNT_TAB).forEach { t ->
                     NavigationRailItem(
                         selected = t.on(vm.tab), onClick = { vm.tab = t.id },
                         icon = { Icon(t.icon, null) }, label = { Text(t.label) },
                     )
+                }
+                NavigationRailItem(selected = false, onClick = { vm.kidsAsk = true }, icon = { Icon(Icons.Filled.Face, null) }, label = { Text("Děti") })
                 }
             }
             Column(
@@ -458,9 +491,11 @@ fun App(vm: MainViewModel) {
             }
         }
     }
+    if (vm.kidsAsk) KidsStart(vm) { vm.kidsAsk = false }
     ResumeDialog(vm) { versions = it }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
+    LaunchedEffect(vm.openFav) { vm.openFav?.let { openTitle(it); vm.openFav = null } }
     LaunchedEffect(vm.openShow) { vm.openShow?.let { seriesReq = it; vm.openShow = null } }
     seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
@@ -798,6 +833,11 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
                 ResultCard(item, vm.isFavorite(item.f.ident), Modifier.animateItem()) { onOpen(item) }
             }
         }
+        if (vm.cat.video && !vm.showAdult && !vm.loading) item(key = "pohlidat", span = { GridItemSpan(maxLineSpan) }) {
+            var watch by remember { mutableStateOf(false) }
+            TextButton(onClick = { watch = true }) { Text("Není to ono? Pohlídat „${vm.searchedQuery}“") }
+            if (watch) AddWatchDialog(vm, vm.searchedQuery, onTitle = { t -> vm.openFav = t }) { watch = false }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
                 when {
@@ -861,7 +901,7 @@ fun HistoryList(vm: MainViewModel) {
 // ======================= oblíbené =======================
 @Composable
 fun MojeSwitch(vm: MainViewModel) {
-    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie")
+    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie", TAB_WATCHING to "Hlídané")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
         tabs.forEachIndexed { i, (id, label) ->
             SegmentedButton(
@@ -1075,7 +1115,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
                         if (Build.VERSION.SDK_INT >= 33 &&
                             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
+                        val start = Profile.positions(ctx).getLong(item.f.ident, 0L)
                         val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                         val media = CastMedia(
                             url = link, title = item.title + ep, img = item.f.img,

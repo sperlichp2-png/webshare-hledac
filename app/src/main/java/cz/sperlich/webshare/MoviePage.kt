@@ -144,6 +144,7 @@ fun MoviePage(
     val cs = MaterialTheme.colorScheme
     val conf = LocalConfiguration.current
     val tv = remember { isTvDevice(ctx) }
+    val kids = Profile.kids(ctx)
     val wide = conf.screenWidthDp >= 840 && conf.screenHeightDp >= 440
     val best = ready?.firstOrNull()
     val first = remember { FocusRequester() }
@@ -170,15 +171,21 @@ fun MoviePage(
     }
     val side: @Composable () -> Unit = {
         if (best != null && !tv && !Cast.connected) PlainButton("Pustit na televizi", Modifier.fillMaxWidth()) { onPlay(best.item, true) }
-        fav?.let { FavTitleButton(it, Modifier.fillMaxWidth()) }
-        WatchedToggle(ready.orEmpty().map { it.item }, Modifier.fillMaxWidth())
+        fav?.let { FavTitleButton(it, Modifier.fillMaxWidth()); AddToKidsButton(it, Modifier.fillMaxWidth()) }
+        if (!kids) WatchedToggle(ready.orEmpty().map { it.item }, Modifier.fillMaxWidth())
     }
-    val links: @Composable () -> Unit = { if (searchTitle != null) SearchLinks(vm, searchTitle, info?.original.orEmpty(), series) }
+    val links: @Composable () -> Unit = { if (searchTitle != null && !kids) SearchLinks(vm, searchTitle, info?.original.orEmpty(), series) }
     val rows: LazyListScope.() -> Unit = {
         when {
             error != null -> item(key = "chyba") { Text(error, color = cs.error) }
             ready == null -> Unit
-            ready.isEmpty() -> item(key = "nic") { EmptyState("🤷", "Na Webshare to teď není", "Zkus další možnosti hledání na této stránce.") }
+            ready.isEmpty() -> item(key = "nic") {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    EmptyState("🤷", "Na Webshare to teď není", if (kids) "Vyber si něco jiného." else "Můžu to pohlídat a dát vědět, až se to objeví.")
+                    if (!kids && !series) (fav ?: info?.asFav())?.takeIf { !it.adult }?.let { WatchForButton(it) }
+                }
+            }
+            kids -> Unit // děti si verzi nevybírají, pustí se ta nejlepší
             else -> {
                 item(key = "nadpis") {
                     Column {

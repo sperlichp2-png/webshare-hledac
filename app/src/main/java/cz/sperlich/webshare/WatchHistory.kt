@@ -57,7 +57,7 @@ object WatchHistory {
     private const val KEY = "seznam"
     private const val MAX = 300
     private val version = mutableIntStateOf(0)
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("historie_sledovani", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Profile.store(ctx, "historie_sledovani")
 
     /** Pro obrazovky – po změně se samy překreslí. */
     fun list(ctx: Context): List<Watch> {

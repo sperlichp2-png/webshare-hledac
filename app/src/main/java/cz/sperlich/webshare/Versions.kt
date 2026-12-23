@@ -333,16 +333,19 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 
     var fromTime by remember(req) { mutableStateOf(req.resumeAt > 0) }
 
-    fun act(item: Item, tv: Boolean) {
+    fun act(picked: Item, tv: Boolean) {
         if (busyIdent != null) return
         scope.launch {
-            busyIdent = item.f.ident
+            busyIdent = picked.f.ident
             try {
-                val link = withContext(Dispatchers.IO) { vm.api.fileLink(item.f.ident, "video_stream") }
+                // Ručně vybranou verzi nenahrazovat, u automatického spuštění při chybě vzít další.
+                val (item, link) = withContext(Dispatchers.IO) {
+                    if (req.autoPlay != null) Rescue.link(vm.api, picked, vm.showAdult) else picked to vm.api.fileLink(picked.f.ident, "video_stream")
+                }
                 val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 if (tv) {
                     val start = if (req.resumeAt > 0) (if (fromTime) req.resumeAt else 0L)
-                    else ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
+                    else Profile.positions(ctx).getLong(item.f.ident, 0L)
                     val media = CastMedia(
                         link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident,
                         name = item.f.name, type = item.f.type, size = item.f.size, adult = NameParser.looksAdult(item.f.name),

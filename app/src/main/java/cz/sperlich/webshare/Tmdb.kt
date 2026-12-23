@@ -175,6 +175,11 @@ class Tmdb(private val key: String) {
 
     class TvInfo(val title: String, val titles: List<String>, val seasons: List<Int>, val poster: String = "", val backdrop: String = "", val rating: Double = 0.0, val overview: String = "")
 
+    /** Žánry titulu (čísla TMDB). Výpadek = prázdno. */
+    fun genresOf(type: String, id: Int): List<Int> = try {
+        get("$type/$id", emptyMap()).optJSONArray("genres")?.let { a -> List(a.length()) { a.getJSONObject(it).optInt("id") } } ?: emptyList()
+    } catch (e: TmdbException) { emptyList() }
+
     fun findTv(query: String): List<TmdbItem> = page("search/tv", mapOf("query" to query), 1, "tv").first
 
     fun tvInfo(id: Int): TvInfo {
@@ -234,6 +239,13 @@ class Tmdb(private val key: String) {
             )
             "kids" -> "discover/$kind" to mapOf(
                 "sort_by" to "popularity.desc", "with_genres" to if (m) "16|10751" else "16|10762",
+            )
+            // Přísnější výběr pro dětský profil: jen rodinné animované s hodnocením do PG a seriály z kategorie Pro děti.
+            "deti_filmy" -> "discover/movie" to mapOf(
+                "sort_by" to "popularity.desc", "with_genres" to "16,10751", "certification_country" to "US", "certification.lte" to "PG", "vote_count.gte" to "50",
+            )
+            "deti_serialy" -> "discover/tv" to mapOf(
+                "sort_by" to "popularity.desc", "with_genres" to "10762", "without_genres" to "18,80,9648,10768", "vote_count.gte" to "5",
             )
             "genre" -> "discover/$kind" to mapOf(
                 "sort_by" to "popularity.desc", "with_genres" to genre.toString(), "vote_count.gte" to "20",

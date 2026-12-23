@@ -45,6 +45,7 @@ const val TAB_FILES = 3
 const val TAB_ACCOUNT = 4
 const val TAB_HOME = 5
 const val TAB_HISTORY = 6
+const val TAB_WATCHING = 7
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
@@ -177,6 +178,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         watching.addAll(WatchStore.list(getApplication()))
     }
 
+    // ---------- profily ----------
+    var kidsAsk by mutableStateOf(false)
+    /** Rovnou pustit rozkoukaný titul (plocha televize, dětský profil). */
+    var playNow by mutableStateOf<Pair<Watch, Profile>?>(null)
+
+    fun switchProfile(p: Profile) {
+        kidsAsk = false
+        resume = null
+        accountPage = null
+        setAdultVisible(false)
+        clearSearch()
+        detail = null; versionsReq = null; seriesReq = null
+        Profile.set(getApplication(), p)
+        tab = TAB_HOME
+        reloadLists()
+        history.clear(); history.addAll(store.history())
+        shelfJob?.cancel()
+        shelfFor = ""
+        shelves.clear()
+        hiddenShelves = Shelves.hidden(getApplication())
+        WatchNext.update(getApplication())
+    }
+
+    val kidTales = mutableStateListOf<TmdbItem>()
+    val kidShows = mutableStateListOf<TmdbItem>()
+    val kidMovies = mutableStateListOf<TmdbItem>()
+    private var kidsJob: Job? = null
+
+    /** Řady dětského profilu. Co na Webshare není, se vůbec neukáže. */
+    fun loadKids() {
+        if (tmdbKey.isBlank() || kidsJob?.isActive == true || kidTales.size + kidShows.size + kidMovies.size > 0) return
+        val t = tmdb
+        kidsJob = viewModelScope.launch {
+            val gate = kotlinx.coroutines.sync.Semaphore(4)
+            for ((list, kind, chart) in listOf(Triple(kidTales, "movie", "pohadky"), Triple(kidShows, "tv", "deti_serialy"), Triple(kidMovies, "movie", "deti_filmy"))) launch {
+                for (page in 1..2) {
+                    val got = withContext(Dispatchers.IO) { try { t.chart(kind, chart, 0, page).first } catch (e: TmdbException) { emptyList() } }
+                        .filter { it.poster.isNotEmpty() && list.none { o -> o.id == it.id } }
+                    val ok = got.map { i ->
+                        async(Dispatchers.IO) {
+                            gate.acquire()
+                            try { countOnWebshare(i) > 0 } catch (e: WebshareException) { false } finally { gate.release() }
+                        }
+                    }
+                    got.forEachIndexed { n, i -> if (ok[n].await()) list.add(i) }
+                }
+            }
+        }
+    }
+
+    /** Filmy i seriály z TMDB podle názvu (hlídání). */
+    suspend fun findAny(text: String): List<TmdbItem> = withContext(Dispatchers.IO) {
+        try {
+            val m = tmdb.page("search/movie", mapOf("query" to text), 1, "movie").first
+            val s = tmdb.findTv(text)
+            val q = normTitle(text)
+            (m.take(12) + s.take(8)).filter { it.year.isNotEmpty() }.sortedByDescending { normTitle(it.title) == q || normTitle(it.original) == q }.take(14)
+        } catch (e: TmdbException) { emptyList() }
+    }
+
+    suspend fun isThere(t: TmdbItem): Boolean = withContext(Dispatchers.IO) {
+        try { Hlidac.isThere({ q, n, o -> api.search(q, "video", "", n, o) }, t.asFav(), listOf(t.title, t.original).distinct()) } catch (e: WebshareException) { false }
+    }
+
     val history = mutableStateListOf<String>().apply { addAll(store.history()) }
     val favorites = mutableStateListOf<WsFile>().apply { addAll(store.favorites()) }
 
@@ -227,6 +292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Seriály z TMDB, které odpovídají hledání – nabízí se nad výsledky (jako v Kodi). */
     val tvMatches = mutableStateListOf<TmdbItem>()
     var openShow by mutableStateOf<SeriesRequest?>(null)
+    var openFav by mutableStateOf<FavTitle?>(null)
     private var tvMatchJob: kotlinx.coroutines.Job? = null
 
     private fun findShows(text: String) {
@@ -568,26 +634,89 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- řady pod sebou ----------
+    val shelves = mutableStateListOf<Shelf>()
+    var hiddenShelves by mutableStateOf(Shelves.hidden(app))
+    private var shelfJob: Job? = null
+    private var shelfFor = ""
+    private val shelfGate = kotlinx.coroutines.sync.Semaphore(6)
+
+    fun shelfVisible(s: Shelf) = (if (s.id.startsWith("dop:")) "dop" else s.id) !in hiddenShelves && !(s.state == 2 && s.items.isEmpty())
+
+    /** Sestaví řady podle toho, co se v tomto profilu sleduje a co je v oblíbených. */
+    fun loadShelves() {
+        val key = tmdbKey + Profile.current(getApplication()).id
+        if (tmdbKey.isBlank() || shelfFor == key || shelfJob?.isActive == true) return
+        val t = tmdb
+        shelfJob = viewModelScope.launch {
+            val seen = (watching.toList() + WatchHistory.read(getApplication())).distinctBy { it.key }.take(8)
+            val favs = FavTitles.read(getApplication()).filter { !it.adult && it.tmdbId != null }.take(6)
+            val seeds = withContext(Dispatchers.IO) {
+                seen.map { w -> async { findArt(w)?.let { a -> a.tmdbId?.let { Shelves.Seed(if (w.episode != null) "tv" else "movie", it, a.title) } } } }.awaitAll().filterNotNull() +
+                    favs.map { Shelves.Seed(if (it.series) "tv" else "movie", it.tmdbId!!, it.title) }
+            }.distinctBy { it.type + it.id }
+            val genres = withContext(Dispatchers.IO) { seeds.map { s -> async { s.type to t.genresOf(s.type, s.id) } }.awaitAll() }
+            shelves.clear()
+            shelves.addAll(
+                Shelves.build(
+                    // Prostřídat nedávno sledované a oblíbené, ať nejsou doporučení pořád podle jednoho.
+                    mix(seeds.take(seen.size), seeds.drop(seen.size)).ifEmpty { seeds },
+                    Shelves.taste(genres.filter { it.first == "movie" }.map { it.second }),
+                    Shelves.taste(genres.filter { it.first == "tv" }.map { it.second }), java.time.LocalDate.now().monthValue,
+                )
+            )
+            shelfFor = key
+        }
+    }
+
+    /** Naplní řadu, když se k ní doroluje: jen tituly, které na Webshare jsou a nejsou viděné ani v jiné řadě. */
+    fun fill(s: Shelf) {
+        if (s.state == 1 || s.state == 2) return
+        s.state = 1
+        val t = tmdb
+        viewModelScope.launch {
+            val got = withContext(Dispatchers.IO) { try { s.load(t) } catch (e: TmdbException) { null } }
+            if (got == null) { s.state = 3; return@launch }
+            val used = (homePopular + shelves.filter { it !== s }.flatMap { it.items }).map { it.type + it.id }.toSet()
+            val list = got.filter { it.poster.isNotEmpty() && it.type + it.id !in used }
+                .filter { it.type == "tv" || !Watched.hasMovie(getApplication(), listOf(it.title, it.original), it.year) }
+            val ok = list.map { i ->
+                async(Dispatchers.IO) { shelfGate.acquire(); try { countOnWebshare(i) > 0 } catch (e: WebshareException) { false } finally { shelfGate.release() } }
+            }
+            list.forEachIndexed { n, i -> if (ok[n].await()) s.items.add(i) }
+            s.state = 2
+        }
+    }
+
+    /** Najde titul v TMDB podle názvu souboru. Blokující. */
+    private fun findArt(w: Watch): Art? {
+        art[w.key]?.let { return it }
+        val t = tmdb
+        return try {
+            val q = normTitle(w.showTitle)
+            val series = w.episode != null
+            val list = if (series) t.findTv(w.showTitle) else t.page("search/movie", mapOf("query" to w.showTitle), 1, "movie").first
+            val same = list.filter { normTitle(it.title) == q || normTitle(it.original) == q }
+            val year = NameParser.year(w.name)?.toString()
+            ((if (!series && year != null) same.firstOrNull { it.year == year } else null) ?: same.firstOrNull())
+                ?.let { Art(it.poster, it.backdrop, it.overview, it.id, it.title) }
+        } catch (e: TmdbException) {
+            artAsked.remove(w.key)
+            null
+        }
+    }
+
     /** Obrázek k rozkoukanému titulu. */
     fun loadArt(w: Watch) {
         if (tmdbKey.isBlank() || !artAsked.add(w.key)) return
-        val t = tmdb
         viewModelScope.launch {
-            try {
-                val found = withContext(Dispatchers.IO) {
-                    val q = normTitle(w.showTitle)
-                    val series = w.episode != null
-                    val list = if (series) t.findTv(w.showTitle) else t.page("search/movie", mapOf("query" to w.showTitle), 1, "movie").first
-                    val same = list.filter { normTitle(it.title) == q || normTitle(it.original) == q }
-                    val year = NameParser.year(w.name)?.toString()
-                    (if (!series && year != null) same.firstOrNull { it.year == year } else null) ?: same.firstOrNull()
-                }
-                if (found != null) art[w.key] = Art(found.poster, found.backdrop, found.overview, found.id, found.title)
-            } catch (e: TmdbException) {
-                artAsked.remove(w.key)
+            withContext(Dispatchers.IO) { findArt(w) }?.let {
+                art[w.key] = it
+                ArtStore.put(getApplication(), w.key, it)
             }
         }
     }
+
 
     /** Údaje o filmu pro stránku filmu (jen při přesné shodě názvu). */
     suspend fun findMovie(req: VersionsRequest): TmdbItem? {
@@ -699,24 +828,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var myError by mutableStateOf<String?>(null)
         private set
-    var mySort by mutableStateOf("created")
+    var mySort by mutableStateOf("name")
         private set
+    /** Který strom je otevřený: soukromé, nebo veřejné soubory. */
+    var myPrivate by mutableStateOf(true)
+        private set
+    var myBusy by mutableStateOf("")
+        private set
+    /** Krátká zpráva po akci. */
+    var myMsg by mutableStateOf<String?>(null)
+    private var myJob: Job? = null
 
-    fun loadMy() {
+    private suspend fun list(path: String, private: Boolean) = withContext(Dispatchers.IO) {
+        api.myFiles(path, private, mySort, if (mySort == "name") "asc" else "desc")
+    }
+
+    /** První otevření: soukromé, a když tam nic není, veřejné. */
+    fun startMy() {
+        loadMy {
+            val l = list("/", true)
+            if (l.folders.isEmpty() && l.files.isEmpty()) {
+                val open = list("/", false)
+                if (open.folders.isNotEmpty() || open.files.isNotEmpty()) { myPrivate = false; return@loadMy open }
+            }
+            l
+        }
+    }
+
+    fun loadMy(load: (suspend () -> MyListing)? = null) {
         val path = myPath
-        val sort = mySort
+        val private = myPrivate
+        myJob?.cancel()
         myLoading = true
         myError = null
-        viewModelScope.launch {
+        myJob = viewModelScope.launch {
             try {
-                val order = if (sort == "name") "asc" else "desc"
-                val l = withContext(Dispatchers.IO) { api.myFiles(path, sort, order) }
+                val l = load?.invoke() ?: list(path, private)
                 if (path == myPath) myListing = l
             } catch (e: WebshareException) {
-                myError = e.message
-            } finally {
-                myLoading = false
+                if (myListing == null) myError = e.message else myMsg = e.message
             }
+            myLoading = false
         }
     }
 
@@ -726,31 +878,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadMy()
     }
 
+    fun openMyTree(private: Boolean) {
+        if (private == myPrivate) return
+        myPrivate = private
+        openMyFolder("/")
+    }
+
     fun changeMySort(s: String) {
         mySort = s
         loadMy()
     }
 
-    fun createMyFolder(name: String, private: Boolean) {
+    suspend fun foldersIn(dir: String, private: Boolean): List<String> = withContext(Dispatchers.IO) { api.myFiles(dir, private, "name", "asc").folders.map { it.name } }
+
+    /** Akce se soubory: ukáže průběh, po skončení znovu načte složku a řekne výsledek. */
+    private fun fileJob(busy: String, work: suspend () -> String) {
+        if (myBusy.isNotEmpty()) { myMsg = "Počkej, až skončí předchozí akce."; return }
+        myBusy = busy
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { api.createFolder(myPath.trimEnd('/') + "/" + name, private) }
-                loadMy()
-            } catch (e: WebshareException) {
-                myError = e.message
-            }
+            myMsg = try { work() } catch (e: WebshareException) { e.message ?: "Nepovedlo se to" }
+            myBusy = ""
+            loadMy()
         }
     }
 
-    fun removeMy(ident: String) {
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { api.removeFile(ident) }
-                loadMy()
-            } catch (e: WebshareException) {
-                myError = e.message
-            }
+    fun createMyFolder(name: String, dir: String = myPath, private: Boolean = myPrivate, done: (Boolean) -> Unit = {}) = fileJob("Vytvářím složku…") {
+        var ok = false
+        try {
+            withContext(Dispatchers.IO) { api.createFolder(WsPath.join(dir, name), private) }
+            ok = foldersIn(dir, private).any { it.equals(name, ignoreCase = true) }
+        } finally { done(ok) }
+        if (ok) "Složka „$name“ je vytvořená" else "Webshare složku přijal, ale ve výpisu zatím není. Zkus to za chvíli."
+    }
+
+    fun renameMy(e: Entry, name: String) = fileJob("Přejmenovávám…") {
+        withContext(Dispatchers.IO) { api.renameFile(e.ident, name) }
+        "Přejmenováno na „$name“"
+    }
+
+    fun removeMy(l: List<Entry>) = fileJob("Mažu…") {
+        each(l, "Smazáno") { api.removeFile(it.ident) }
+    }
+
+    fun moveMy(l: List<Entry>, dir: String, private: Boolean) {
+        val from = myPath
+        val fromPrivate = myPrivate
+        fileJob("Přesouvám…") {
+            // Webshare by soubor stejného jména v cíli přepsal, proto se takový přesun neudělá.
+            val there = withContext(Dispatchers.IO) { api.myFiles(dir, private, "name", "asc") }.let { d -> (d.folders.map { it.name } + d.files.map { it.name }).map { it.lowercase() }.toSet() }
+            val (clash, free) = l.partition { it.name.lowercase() in there }
+            val msg = if (free.isEmpty()) "" else each(free, "Přesunuto") { api.moveFile(WsPath.join(from, it.name), fromPrivate, dir, private) }
+            listOf(msg, if (clash.isEmpty()) "" else "Nepřesunuto, v cíli už je: " + clash.joinToString { it.name }).filter { it.isNotEmpty() }.joinToString("\n")
         }
+    }
+
+    private suspend fun each(l: List<Entry>, done: String, work: (Entry) -> Unit): String {
+        var ok = 0
+        var error = ""
+        for (e in l) try { withContext(Dispatchers.IO) { work(e) }; ok++ } catch (x: WebshareException) { error = "${e.name}: ${x.message}" }
+        return if (error.isEmpty()) "$done: $ok" else "$done $ok z ${l.size}. $error"
     }
 
     var uploading by mutableStateOf(false)
@@ -772,7 +958,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         uploadMsg = null
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val ident = withContext(Dispatchers.IO) {
                     api.upload(
                         name, folder, private, size,
                         open = { cr.openInputStream(uri) ?: throw WebshareException("Soubor nejde otevřít") },
@@ -784,7 +970,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         },
                     )
                 }
-                uploadMsg = "✔ Nahráno: $name"
+                // Ověřit, že soubor ve složce opravdu je a pod správným jménem.
+                val there = withContext(Dispatchers.IO) { api.myFiles(folder, private, "created", "desc").files.firstOrNull { it.ident == ident } }
+                if (there != null && there.name != name) withContext(Dispatchers.IO) { api.renameFile(ident, name) }
+                uploadMsg = if (there != null) "✔ Nahráno: $name" else "✔ Nahráno: $name. Ve složce se objeví, až ho Webshare zpracuje."
                 loadMy()
             } catch (e: WebshareException) {
                 uploadMsg = "✖ ${e.message}"

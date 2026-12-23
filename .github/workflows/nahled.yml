@@ -1,7 +1,7 @@
 name: Nahled obrazovek
 on:
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, mereni]
 jobs:
   nahled:
     runs-on: ubuntu-latest
@@ -12,6 +12,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-4.13-34
       - run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
       - if: always()
         run: |

@@ -296,6 +296,7 @@ class TvReceiverService : Service() {
                         .putExtra(PlayerActivity.EXTRA_SIZE, j.optLong("size"))
                         .putExtra(PlayerActivity.EXTRA_ADULT, j.optBoolean("adult"))
                         .putExtra(PlayerActivity.EXTRA_TV, true)
+                        .apply { if (j.has("profile")) putExtra(PlayerActivity.EXTRA_PROFILE, j.optString("profile")) }
                 )
             }
             JSONObject().put("ok", true)

@@ -104,6 +104,7 @@ fun watchUnfinished(pos: Long, dur: Long): Boolean {
  * Protože název souboru nemusí nic prozradit, neukládá se nic, co se pustí při odemčeném 18+.
  */
 object Private {
+    fun looksPrivate(w: Watch) = NameParser.looksAdult(w.name) || NameParser.looksAdult(w.title)
     fun noTrace(name: String, adult: Boolean = false) = adult || Storage.adultUnlocked || NameParser.looksAdult(name)
 
     /** Odstraní, co se dřív zapsalo a podle názvu je pro dospělé. */
@@ -114,7 +115,7 @@ object Private {
         val bad = list.filter { NameParser.looksAdult(it.name) || NameParser.looksAdult(it.title) }
         if (bad.isEmpty()) return
         WatchStore.save(ctx, list - bad.toSet())
-        val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
+        val pos = Profile.positions(ctx).edit()
         bad.forEach { pos.remove(it.ident) }
         pos.apply()
     }
@@ -126,7 +127,7 @@ object WatchStore {
 
     fun list(ctx: Context): List<Watch> {
         val arr = try {
-            JSONArray(prefs(ctx).getString(KEY, "[]") ?: "[]")
+            JSONArray(prefs(ctx).getString(Profile.key(ctx, KEY), "[]") ?: "[]")
         } catch (e: Exception) {
             JSONArray()
         }
@@ -148,7 +149,9 @@ object WatchStore {
         list.take(40).forEach { w ->
             arr.put(json(w))
         }
-        prefs(ctx).edit().putString(KEY, arr.toString()).apply()
+        prefs(ctx).edit().putString(Profile.key(ctx, KEY), arr.toString()).apply()
+        // Plocha televize ukazuje jen zapnutý profil.
+        WatchNext.update(ctx)
     }
 
     fun upsert(ctx: Context, w: Watch) {
@@ -168,7 +171,15 @@ object WatchStore {
         }
     }
 
-    fun clear(ctx: Context) = prefs(ctx).edit().remove(KEY).apply()
+    /** Přesune rozkoukané i s pozicí do dětského profilu. */
+    fun giveToKids(ctx: Context, w: Watch) {
+        val kids = Profile.fix(ctx, Profile.DETI)
+        upsert(kids, w)
+        if (w.pos > 0) Profile.positions(kids).edit().putLong(w.ident, w.pos).apply()
+        removeKey(ctx, w.key)
+    }
+
+    fun clear(ctx: Context) = save(ctx, emptyList())
 }
 
 /** true = díl nebo film je dokoukaný (ne jen sotva puštěný). */
@@ -188,11 +199,18 @@ suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): 
                 return null
             }
             val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
-            val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(next.f.ident, 0L)
+            val pos = Profile.positions(ctx).getLong(next.f.ident, 0L)
             w = Watch(next.f.ident, next.f.name, next.title + ep, next.f.img, next.f.type, next.f.size, pos, 0L, 0L)
         }
-        val item = Item.of(w.toWsFile())
-        val link = withContext(Dispatchers.IO) { vm.api.fileLink(w.ident, "video_stream") }
+        val wanted = Item.of(w.toWsFile())
+        val (item, link) = withContext(Dispatchers.IO) { Rescue.link(vm.api, wanted, vm.showAdult) }
+        if (item.f.ident != w.ident) {
+            // Soubor z Webshare zmizel: jiná verze téhož od stejného místa.
+            Toast.makeText(ctx, "Původní soubor už na Webshare není, pouštím jinou verzi.", Toast.LENGTH_LONG).show()
+            WatchStore.remove(ctx, w.ident)
+            Profile.positions(ctx).edit().putLong(item.f.ident, w.pos).commit()
+            w = w.copy(ident = item.f.ident, name = item.f.name, img = item.f.img.ifEmpty { w.img }, type = item.f.type, size = item.f.size)
+        }
         if (!tv) {
             ctx.startActivity(playerIntent(ctx, item, link, w.title))
             return null
@@ -223,6 +241,7 @@ fun playerIntent(ctx: Context, item: Item, link: String, title: String, adult: B
         .putExtra(PlayerActivity.EXTRA_QUERY, title)
         .putExtra(PlayerActivity.EXTRA_IDENT, item.f.ident)
         .putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio)
+        .putExtra(PlayerActivity.EXTRA_PROFILE, Profile.current(ctx).id)
         .putExtra(PlayerActivity.EXTRA_NAME, item.f.name)
         .putExtra(PlayerActivity.EXTRA_IMG, item.f.img)
         .putExtra(PlayerActivity.EXTRA_TYPE, item.f.type)
@@ -260,7 +279,10 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
             }
             Spacer(Modifier.width(6.dp))
             when {
-                onRemove != null -> IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, "Odebrat", tint = cs.error) }
+                onRemove != null -> {
+                    if (Profile.kidsUsed(ctx) && !Profile.kids(ctx)) TextButton(onClick = { WatchStore.giveToKids(ctx, w); vm.reloadWatching() }) { Text("Dětem") }
+                    IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, "Odebrat", tint = cs.error) }
+                }
                 else -> {
                     if (!isTvDevice(ctx)) {
                         FilledTonalIconButton(onClick = { play(true) }, modifier = Modifier.size(40.dp)) { Text("📺", fontSize = 16.sp) }

@@ -9,19 +9,13 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** Uložená data: přihlašovací token (šifrovaně), historie hledání, oblíbené soubory. Heslo se neukládá. */
-class Storage(ctx: Context) {
+class Storage(private val ctx: Context) {
+    /** Klíč patřící zapnutému profilu. */
+    private fun k(name: String) = Profile.key(ctx, name)
+
     private val prefs: SharedPreferences = ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE)
 
-    private val secure: SharedPreferences = try {
-        val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(
-            ctx, "ucet", key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    } catch (e: Exception) {
-        ctx.getSharedPreferences("ucet_zaloha", Context.MODE_PRIVATE)
-    }
+    private val secure: SharedPreferences by lazy { secureOf(ctx) }
 
     val token: String get() = secure.getString("token", "") ?: ""
     val username: String get() = secure.getString("user", "") ?: ""
@@ -84,6 +78,27 @@ class Storage(ctx: Context) {
         set(v) { adultUntil = if (v) System.currentTimeMillis() + ADULT_MS else 0L }
 
     companion object {
+        private var secured: Pair<Context, SharedPreferences>? = null
+
+        /** Šifrované úložiště se otevírá pomalu (klíč v Keystore), proto jen jednou za běh aplikace. */
+        @Synchronized
+        private fun secureOf(c: Context): SharedPreferences {
+            val ctx = c.applicationContext ?: c
+            secured?.let { if (it.first === ctx) return it.second }
+            val p = try {
+                val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                EncryptedSharedPreferences.create(
+                    ctx, "ucet", key,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                )
+            } catch (e: Exception) {
+                ctx.getSharedPreferences("ucet_zaloha", Context.MODE_PRIVATE)
+            }
+            secured = ctx to p
+            return p
+        }
+
         /** Je právě odemčené 18+? */
         val adultUnlocked: Boolean get() = System.currentTimeMillis() < adultUntil
 
@@ -119,12 +134,12 @@ class Storage(ctx: Context) {
 
     // ---------- složky oblíbených ----------
     fun folders(): List<String> {
-        val arr = JSONArray(prefs.getString("slozky", "[]") ?: "[]")
+        val arr = JSONArray(prefs.getString(k("slozky"), "[]") ?: "[]")
         return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
     }
 
     fun saveFolders(list: List<String>) {
-        prefs.edit().putString("slozky", JSONArray(list).toString()).apply()
+        prefs.edit().putString(k("slozky"), JSONArray(list).toString()).apply()
     }
 
     var onlyAvailable: Boolean
@@ -135,35 +150,35 @@ class Storage(ctx: Context) {
 
     // ---------- historie ----------
     fun history(): List<String> {
-        val arr = JSONArray(prefs.getString("historie", "[]") ?: "[]")
+        val arr = JSONArray(prefs.getString(k("historie"), "[]") ?: "[]")
         return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
     }
 
     fun addHistory(q: String): List<String> {
         val list = (listOf(q) + history().filter { !it.equals(q, ignoreCase = true) }).take(25)
-        prefs.edit().putString("historie", JSONArray(list).toString()).apply()
+        prefs.edit().putString(k("historie"), JSONArray(list).toString()).apply()
         return list
     }
 
     fun removeHistory(q: String): List<String> {
         val list = history().filter { it != q }
-        prefs.edit().putString("historie", JSONArray(list).toString()).apply()
+        prefs.edit().putString(k("historie"), JSONArray(list).toString()).apply()
         return list
     }
 
     fun clearHistory() {
-        prefs.edit().remove("historie").apply()
+        prefs.edit().remove(k("historie")).apply()
     }
 
     // ---------- oblíbené ----------
     fun favorites(): List<WsFile> {
-        val arr = JSONArray(prefs.getString("oblibene", "[]") ?: "[]")
+        val arr = JSONArray(prefs.getString(k("oblibene"), "[]") ?: "[]")
         return List(arr.length()) { i -> favOf(arr.getJSONObject(i)) }.filter { it.ident.isNotEmpty() }
     }
 
     fun saveFavorites(list: List<WsFile>) {
         val arr = JSONArray()
         list.forEach { arr.put(favJson(it)) }
-        prefs.edit().putString("oblibene", arr.toString()).apply()
+        prefs.edit().putString(k("oblibene"), arr.toString()).apply()
     }
 }

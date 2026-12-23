@@ -24,7 +24,7 @@ object Watched {
     private val GROUP_PREFIX = Regex("^\\s*[\\[(][^\\])]*[\\])]\\s*")
     private val NON_WORD = Regex("[\\W_]+")
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Profile.store(ctx, PREFS)
     private fun all(ctx: Context): Set<String> {
         version.intValue // čtení stavu kvůli Compose
         return prefs(ctx).getStringSet(KEY, emptySet()) ?: emptySet()

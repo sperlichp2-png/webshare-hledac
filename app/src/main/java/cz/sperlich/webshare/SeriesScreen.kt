@@ -184,7 +184,7 @@ fun SeriesPage(
     val more: @Composable () -> Unit = {
         Column {
             Overview(info?.overview.orEmpty().ifEmpty { show?.overview.orEmpty() })
-            if (vm != null) SearchLinks(vm, name, info?.original.orEmpty(), true)
+            if (vm != null && !Profile.kids(ctx)) SearchLinks(vm, name, info?.original.orEmpty(), true)
         }
     }
     val meta = listOfNotNull(
@@ -222,10 +222,10 @@ fun SeriesPage(
                 Text(if ((current ?: 0) > 0) "Hledám $current. sérii na Webshare…" else "Hledám na Webshare…")
             }
             error != null -> Text(error, color = cs.error, modifier = Modifier.padding(24.dp))
-            else -> EmptyState(
-                "🤷", "Díly tohoto seriálu na Webshare teď nejsou",
-                "Zkus „Všechny výsledky v Hledání“, někdy tam jsou pod jiným názvem.",
-            )
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                EmptyState("🤷", "Díly tohoto seriálu na Webshare teď nejsou", if (Profile.kids(ctx)) "Vyber si něco jiného." else "Můžu to pohlídat a dát vědět, až se objeví.")
+                if (!Profile.kids(ctx)) fav?.takeIf { !it.adult }?.let { WatchForButton(it) }
+            }
         }
     }
     val status: @Composable () -> Unit = {
@@ -257,7 +257,7 @@ fun SeriesPage(
                 if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
             item { goOn() }
-            fav?.let { f -> item { FavTitleButton(f, Modifier.fillMaxWidth()) } }
+            fav?.let { f -> item { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { FavTitleButton(f, Modifier.fillMaxWidth()); AddToKidsButton(f, Modifier.fillMaxWidth()) } } }
             if (seasonList.size > 8) item(key = "serie") { SeasonNumbers(seasonList, current, ::state, onSeason) }
             else items(seasonList, key = { "s$it" }) { sn ->
                 SeasonButton(if (sn == 0) "Ostatní" else "$sn. série", note(sn), sn == current, Modifier.fillMaxWidth()) { onSeason(sn) }
@@ -293,7 +293,7 @@ fun SeriesPage(
         item(key = "tlacitka") {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 goOn()
-                fav?.let { FavTitleButton(it) }
+                fav?.let { FavTitleButton(it); AddToKidsButton(it) }
                 more()
                 choices()
             }
