@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -290,9 +291,10 @@ private val TABS = listOf(
     Tab(TAB_SEARCH, "Hledat", Icons.Filled.Search),
     Tab(TAB_CHARTS, "Žebříčky", Icons.Filled.Star),
     Tab(TAB_MOJE, "Moje", Icons.Filled.Favorite),
+    Tab(TAB_FILES, "Soubory", Icons.Filled.List),
 )
 private val ACCOUNT_TAB = Tab(TAB_ACCOUNT, "Účet", Icons.Filled.Settings)
-private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && (tab == TAB_FILES || tab == TAB_HISTORY))
+private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && tab == TAB_HISTORY)
 
 @Composable
 fun App(vm: MainViewModel) {
@@ -400,7 +402,7 @@ fun App(vm: MainViewModel) {
             )
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
-            TAB_FILES -> Column { MojeSwitch(vm); MyFilesScreen(vm) { detail = it } }
+            TAB_FILES -> MyFilesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
         } }
     }
@@ -456,6 +458,7 @@ fun App(vm: MainViewModel) {
             }
         }
     }
+    ResumeDialog(vm) { versions = it }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
     LaunchedEffect(vm.openShow) { vm.openShow?.let { seriesReq = it; vm.openShow = null } }
@@ -858,7 +861,7 @@ fun HistoryList(vm: MainViewModel) {
 // ======================= oblíbené =======================
 @Composable
 fun MojeSwitch(vm: MainViewModel) {
-    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie", TAB_FILES to "Soubory")
+    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
         tabs.forEachIndexed { i, (id, label) ->
             SegmentedButton(

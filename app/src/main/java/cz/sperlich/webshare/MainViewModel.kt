@@ -97,6 +97,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detail by mutableStateOf<Item?>(null)
     var versionsReq by mutableStateOf<VersionsRequest?>(null)
     var seriesReq by mutableStateOf<SeriesRequest?>(null)
+
+    /** Dotaz „od času / od začátku / jiná kvalita“. exact = přesně tenhle soubor (historie), ne další díl. */
+    class Resume(val w: Watch, val tv: Boolean, val exact: Boolean)
+    var resume by mutableStateOf<Resume?>(null)
+    fun askResume(w: Watch, tv: Boolean, exact: Boolean = false) { resume = Resume(w, tv, exact) }
     var voiceRequest by mutableIntStateOf(0)
     var voicePlay by mutableStateOf<String?>(null)
     var themeMode by mutableIntStateOf(store.themeMode)

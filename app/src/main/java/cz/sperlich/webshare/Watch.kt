@@ -233,19 +233,9 @@ fun playerIntent(ctx: Context, item: Item, link: String, title: String, adult: B
 fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
     val item = remember(w.ident) { Item.of(w.toWsFile()) }
 
-    fun play(tv: Boolean) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            castMedia = playWatch(ctx, vm, w, tv)
-            busy = false
-        }
-    }
+    fun play(tv: Boolean) = vm.askResume(w, tv)
 
     Card(
         onClick = { onOpen(item) },
@@ -271,7 +261,6 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
             Spacer(Modifier.width(6.dp))
             when {
                 onRemove != null -> IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, "Odebrat", tint = cs.error) }
-                busy -> CircularProgressIndicator(Modifier.padding(8.dp).size(24.dp), strokeWidth = 2.dp)
                 else -> {
                     if (!isTvDevice(ctx)) {
                         FilledTonalIconButton(onClick = { play(true) }, modifier = Modifier.size(40.dp)) { Text("📺", fontSize = 16.sp) }
@@ -282,7 +271,6 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
             }
         }
     }
-    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
 }
 
 @Composable

@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +79,38 @@ private fun EpisodePicture(picture: String, badge: String, seen: Boolean, progre
     }
 }
 
+private val PLAIN_NAME = Regex("(?i)^(\\d+\\.\\s*(epizoda|díl|část)|(epizoda|díl|část|episode)\\s*\\d+)$")
+
+/** „1. Odjezd“; když díl nemá vlastní název, jen „1. díl“ (dřív „1. 1. epizoda“). */
+fun episodeName(number: Int, title: String?): String =
+    if (title.isNullOrBlank() || PLAIN_NAME.matches(title.trim())) "$number. díl" else "$number. $title"
+
+/** Výběr série. Do osmi sérií tlačítka s názvem, u dlouhých seriálů mřížka čísel. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeasonNumbers(list: List<Int>, current: Int?, state: (Int) -> Int, onSeason: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (current != null && current > 0) "Série $current" else "Série", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            list.forEach { sn ->
+                val on = sn == current
+                val st = state(sn) // 0 nic nenalezeno, 1 zatím nevíme, 2 je k dispozici, 3 celá viděná
+                Surface(
+                    onClick = { onSeason(sn) }, shape = RoundedCornerShape(9.dp),
+                    color = if (on) cs.onBackground else if (st == 3) cs.tertiaryContainer else cs.surfaceContainerHigh,
+                    contentColor = if (on) cs.background else if (st == 0) cs.outline else cs.onSurface,
+                    modifier = Modifier.height(44.dp).width(if (sn == 0) 95.dp else 44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(if (sn == 0) "Ostatní" else "$sn", style = MaterialTheme.typography.titleSmall, fontWeight = if (on || st >= 2) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Díl v seznamu (telefon: řádek) nebo v mřížce (televize, tablet: karta). Klepnutí otevře výběr verzí. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,18 +120,20 @@ fun EpisodeCard(
     val cs = MaterialTheme.colorScheme
     val picture = still.ifEmpty { files.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() }
     val seen = Watched.has(LocalContext.current, files)
-    val name = if (number != null) "$number. $title" else title
+    val name = if (number != null) episodeName(number, title) else title
     val badge = if (number == null) "📦" else ""
-    val info = "${files.size} ${versionsWord(files.size)}"
+    val there = files.isNotEmpty()
+    val info = if (there) "${files.size} ${versionsWord(files.size)}" else "Na Webshare není"
+    val dim = if (there) 1f else 0.45f
     if (tile) {
-        Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.alpha(dim).clip(RoundedCornerShape(10.dp)).clickable(enabled = there, onClick = onClick).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             EpisodePicture(picture, badge, seen, progress, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
             Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(info, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }
     } else {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+            Modifier.fillMaxWidth().alpha(dim).clip(RoundedCornerShape(10.dp)).clickable(enabled = there, onClick = onClick),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EpisodePicture(picture, badge, seen, progress, Modifier.width(136.dp).height(77.dp))
@@ -119,8 +154,8 @@ fun SeriesPage(
     name: String, show: SeriesFinder.Show?, loading: Boolean, error: String?,
     titleChoices: List<Triple<String, String, Boolean>>, onTitleChoice: (String) -> Unit,
     fav: FavTitle?, goOnLabel: String?, starting: Boolean, onGoOn: () -> Unit,
-    seasons: Map<Int, Triple<List<Item>, java.util.SortedMap<Int, List<Item>>, Int>>, current: Int?, onSeason: (Int) -> Unit,
-    vm: MainViewModel? = null, info: TmdbItem? = null, filling: Boolean, epInfo: Map<Int, Pair<String, String>>, watch: Watch?, onClose: () -> Unit,
+    seasonList: List<Int>, seasons: Map<Int, Triple<List<Item>, java.util.SortedMap<Int, List<Item>>, Int>>, current: Int?, onSeason: (Int) -> Unit,
+    vm: MainViewModel? = null, info: TmdbItem? = null, onRetry: (() -> Unit)? = null, epInfo: Map<Int, Pair<String, String>>, watch: Watch?, onClose: () -> Unit,
     onPack: (List<Item>) -> Unit, onEpisode: (Int, List<Item>) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -130,7 +165,19 @@ fun SeriesPage(
     val isTv = androidx.compose.runtime.remember { isTvDevice(ctx) }
     val data = seasons[current]
     val packs = data?.first.orEmpty()
-    val episodes: Map<Int, List<Item>> = data?.second.orEmpty()
+    val found: Map<Int, List<Item>> = data?.second.orEmpty()
+    // Po dohledání jsou vidět i díly, které na Webshare nejsou – je jasné, co v sérii chybí.
+    val episodes: Map<Int, List<Item>> = if (loading || found.isEmpty()) found
+    else (found.keys + epInfo.keys).sorted().associateWith { found[it].orEmpty() }
+    fun state(sn: Int): Int {
+        val eps = seasons[sn]?.second?.values.orEmpty()
+        return when {
+            eps.isNotEmpty() && show != null && sn in show.loaded && eps.all { Watched.has(ctx, it) } -> 3
+            eps.isNotEmpty() || seasons[sn]?.first?.isNotEmpty() == true -> 2
+            show != null && sn in show.loaded -> 0
+            else -> 1
+        }
+    }
     val first = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     FocusFirst(first, goOnLabel != null)
     val more: @Composable () -> Unit = {
@@ -159,7 +206,7 @@ fun SeriesPage(
         return if (seen == eps.size) "viděno" else "$seen z ${eps.size}"
     }
     val reset: @Composable () -> Unit = {
-        val files = episodes.values.flatten() + packs
+        val files = found.values.flatten() + packs
         if (Watched.has(ctx, files)) androidx.compose.material3.TextButton(onClick = { Watched.set(ctx, files, false) }) { Text("Vynulovat viděné v této sérii") }
     }
     fun progressOf(ep: Int) = watch?.takeIf { !it.done && it.episode == (current ?: 0) to ep }?.progress
@@ -168,12 +215,25 @@ fun SeriesPage(
             loading -> Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(12.dp))
-                Text("Hledám všechny série na Webshare…")
+                Text(if ((current ?: 0) > 0) "Hledám $current. sérii na Webshare…" else "Hledám na Webshare…")
             }
             error != null -> Text(error, color = cs.error, modifier = Modifier.padding(24.dp))
-            else -> EmptyState("🤷", "Žádné díly", "Zkus hledat podle původního názvu.")
+            else -> EmptyState(
+                "🤷", if ((current ?: 0) > 0) "$current. série na Webshare není" else "Žádné díly",
+                "Zkus jinou sérii, nebo „Všechny výsledky v Hledání“.",
+            )
         }
     }
+    val status: @Composable () -> Unit = {
+        if (loading && (found.isNotEmpty() || packs.isNotEmpty())) {
+            Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+        if (onRetry != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text("Webshare neodpověděl na všechno, něco může chybět.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
+            androidx.compose.material3.TextButton(onClick = onRetry) { Text("Zkusit znovu") }
+        }
+    }
+    val nothing = found.isEmpty() && packs.isEmpty()
     val choices: @Composable () -> Unit = {
         if (titleChoices.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(titleChoices, key = { it.first }) { (k, label, on) -> SeasonButton(label, "", on) { onTitleChoice(k) } }
@@ -189,7 +249,8 @@ fun SeriesPage(
             }
             item { goOn() }
             fav?.let { f -> item { FavTitleButton(f, Modifier.fillMaxWidth()) } }
-            items(seasons.keys.toList(), key = { "s$it" }) { sn ->
+            if (seasonList.size > 8) item(key = "serie") { SeasonNumbers(seasonList, current, ::state, onSeason) }
+            else items(seasonList, key = { "s$it" }) { sn ->
                 SeasonButton(if (sn == 0) "Ostatní" else "$sn. série", note(sn), sn == current, Modifier.fillMaxWidth()) { onSeason(sn) }
             }
             item { reset() }
@@ -197,15 +258,15 @@ fun SeriesPage(
         }
         Column(Modifier.weight(1f)) {
             choices()
-            if (filling) Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-            if (data == null) state() else LazyVerticalGrid(
+            status()
+            if (nothing) state() else LazyVerticalGrid(
                 GridCells.Adaptive(170.dp), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 6.dp, end = 36.dp, top = 6.dp, bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 if (packs.isNotEmpty()) item(key = "pack") { EpisodeCard(null, "Celá série v jednom", packs, "", null, true) { onPack(packs) } }
                 items(episodes.entries.toList(), key = { it.key }) { (ep, files) ->
-                    EpisodeCard(ep, epInfo[ep]?.first?.ifEmpty { null } ?: "Díl $ep", files, epInfo[ep]?.second.orEmpty(), progressOf(ep), true) { onEpisode(ep, files) }
+                    EpisodeCard(ep, epInfo[ep]?.first.orEmpty(), files, epInfo[ep]?.second.orEmpty(), progressOf(ep), true) { onEpisode(ep, files) }
                 }
             }
         }
@@ -228,26 +289,29 @@ fun SeriesPage(
                 choices()
             }
         }
-        if (data == null) item(key = "stav") { state() } else {
+        run {
             item(key = "serie") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    items(seasons.keys.toList(), key = { it }) { sn ->
+                val row = androidx.compose.foundation.lazy.rememberLazyListState(maxOf(0, seasonList.indexOf(current)))
+                androidx.compose.runtime.LaunchedEffect(current, seasonList.size) { seasonList.indexOf(current).takeIf { it >= 0 }?.let { row.animateScrollToItem(it) } }
+                LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                    items(seasonList, key = { it }) { sn ->
                         SeasonButton(if (sn == 0) "Ostatní" else "$sn. série", note(sn), sn == current) { onSeason(sn) }
                     }
                 }
             }
             item(key = "info") {
                 Column(Modifier.padding(horizontal = 12.dp)) {
-                    if (filling) Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+                    status()
                     reset()
                 }
             }
+            if (nothing) item(key = "stav") { state() }
             if (packs.isNotEmpty()) item(key = "pack") {
                 Box(Modifier.padding(horizontal = 20.dp)) { EpisodeCard(null, "Celá série v jednom", packs, "", null, false) { onPack(packs) } }
             }
             items(episodes.entries.toList(), key = { "e" + it.key }) { (ep, files) ->
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    EpisodeCard(ep, epInfo[ep]?.first?.ifEmpty { null } ?: "Díl $ep", files, epInfo[ep]?.second.orEmpty(), progressOf(ep), false) { onEpisode(ep, files) }
+                    EpisodeCard(ep, epInfo[ep]?.first.orEmpty(), files, epInfo[ep]?.second.orEmpty(), progressOf(ep), false) { onEpisode(ep, files) }
                 }
             }
         }

@@ -204,6 +204,8 @@ class Tmdb(private val key: String) {
         val out = HashMap<Int, Pair<String, String>>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
+            // Díly, které se teprve budou vysílat, se neukazují.
+            if (o.str("air_date").let { it.isNotEmpty() && it > LocalDate.now().toString() }) continue
             out[o.optInt("episode_number")] = o.str("name") to img(o.str("still_path"), "w300")
         }
         return out

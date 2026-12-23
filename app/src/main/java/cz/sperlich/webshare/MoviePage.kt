@@ -98,6 +98,7 @@ fun MoviePage(
     vm: MainViewModel, title: String, info: TmdbItem?, series: Boolean, searchTitle: String?,
     ready: List<Version>?, error: String?, checked: Int, total: Int, busyIdent: String?, fav: FavTitle?,
     onClose: () -> Unit, onPlay: (Item, Boolean) -> Unit, onDetail: (Item) -> Unit,
+    resumeAt: Long = 0L, fromTime: Boolean = false, onFromTime: (Boolean) -> Unit = {}, lastIdent: String? = null,
 ) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -112,6 +113,7 @@ fun MoviePage(
         if (ready == null || best != null) AmberButton(
             when {
                 best == null -> "Hledám na Webshare…"
+                resumeAt > 0 && fromTime -> "Pokračovat od ${hms(resumeAt / 1000)}"
                 Cast.connected -> "Pustit na televizi"
                 else -> "Pustit"
             },
@@ -121,6 +123,10 @@ fun MoviePage(
             listOf("Nejlepší verze: ${best.group}", best.quality, humanSize(best.item.f.size)).filter { it.isNotEmpty() }.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
+        if (resumeAt > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SeasonButton("Od ${hms(resumeAt / 1000)}", "", fromTime, Modifier.weight(1f)) { onFromTime(true) }
+            SeasonButton("Od začátku", "", !fromTime, Modifier.weight(1f)) { onFromTime(false) }
+        }
     }
     val side: @Composable () -> Unit = {
         if (best != null && !tv && !Cast.connected) PlainButton("Pustit na televizi", Modifier.fillMaxWidth()) { onPlay(best.item, true) }
@@ -147,7 +153,7 @@ fun MoviePage(
                     item(key = "h_$group") { VersionGroupTitle(group, list.size) }
                     list.forEach { v ->
                         item(key = v.item.f.ident) {
-                            VersionRow(v, busyIdent == v.item.f.ident, onOpen = { onDetail(v.item) }, onPlay = { onPlay(v.item, Cast.connected) }, onCast = if (tv) null else ({ onPlay(v.item, true) }))
+                            VersionRow(v, busyIdent == v.item.f.ident, v.item.f.ident == lastIdent, onOpen = { onDetail(v.item) }, onPlay = { onPlay(v.item, Cast.connected) }, onCast = if (tv) null else ({ onPlay(v.item, true) }))
                         }
                     }
                 }

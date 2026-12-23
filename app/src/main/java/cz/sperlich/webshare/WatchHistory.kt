@@ -111,12 +111,11 @@ fun WatchHistoryScreen(vm: MainViewModel, onSeries: (SeriesRequest) -> Unit, onV
     LaunchedEffect(list.size, vm.tmdbKey) { list.distinctBy { it.key }.take(40).forEach { vm.loadArt(it) } }
 
     fun play(w: Watch, fromStart: Boolean) {
+        if (!fromStart) return vm.askResume(w, Cast.connected, exact = true)
         if (busy != null) return
         busy = w.ident
-        if (fromStart) ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit().remove(w.ident).commit()
         scope.launch {
-            // Tady se pouští přesně to, na co se klepne – ne další díl.
-            castMedia = playWatch(ctx, vm, w.copy(done = false, pos = if (fromStart || w.done) 0L else w.pos), Cast.connected)
+            castMedia = playFromStart(ctx, vm, w, Cast.connected)
             busy = null
         }
     }
