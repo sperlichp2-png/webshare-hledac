@@ -151,6 +151,16 @@ class NahledTest {
         assertEquals(listOf("Dnes", "Včera", "Neděle 20. 12."), listOf(0L, 1L, 3L).map { dayLabel(d.minusDays(it), d) })
     }
 
+    private fun stranka(name: String, p: Page) { val v = vm(); v.accountPage = p; shot(name) { AccountScreen(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetTelevize() = stranka("a-ucet-televize", Page.TELEVIZE)
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetHistorie() = stranka("b-ucet-historie", Page.HISTORIE)
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun ucetTv() { val v = vm(); tvShot("c-ucet-tv", listOf(20, 20)) { AccountScreen(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun vsechnyStranky() {
+        val v = vm()
+        rule.setContent { AppTheme(2, false) { AccountScreen(v) } }
+        Page.entries.forEach { p -> rule.runOnUiThread { v.accountPage = p }; rule.waitForIdle() }
+    }
+
     private fun prehravac(name: String) {
         val i = Intent(app, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_URL, "http://127.0.0.1:9/x.mkv")
             .putExtra(PlayerActivity.EXTRA_TITLE, "Noční vlak S02E04").putExtra(PlayerActivity.EXTRA_NAME, "Nocni.vlak.S02E04.mkv")

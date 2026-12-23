@@ -91,6 +91,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- navigace a vzhled ----------
     var tab by mutableIntStateOf(TAB_HOME)
     var focusSearch by mutableStateOf(false)
+    /** Otevřená stránka nastavení, null = menu. */
+    var accountPage by mutableStateOf<Page?>(null)
     // Otevřená okna drží ViewModel, ať se po návratu z přehrávače nezavřou ani při znovuvytvoření obrazovky.
     var detail by mutableStateOf<Item?>(null)
     var chartDetail by mutableStateOf<TmdbItem?>(null)
