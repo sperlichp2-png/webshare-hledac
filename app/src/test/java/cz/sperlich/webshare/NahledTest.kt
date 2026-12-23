@@ -265,6 +265,14 @@ class NahledTest {
         assertEquals("deti", WatchNext.intent(kids, w("pohadka")).getStringExtra(WatchNext.EXTRA_PROFILE))
     }
 
+    private fun app(name: String) {
+        val v = shelfVm()
+        Access::class.java.declaredMethods.first { it.name.startsWith("setState") }.apply { isAccessible = true }.invoke(Access, Access.State.ALLOWED)
+        set(v, "loggedIn", true)
+        tvShot(name, listOf(20)) { App(v) }
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun celaTv() = app("p-cela-tv")
+
     @Test fun cestyASlozky() {
         assertEquals("/Filmy/CZ", WsPath.join("/Filmy", "CZ"))
         assertEquals("/CZ", WsPath.join("/", "CZ"))

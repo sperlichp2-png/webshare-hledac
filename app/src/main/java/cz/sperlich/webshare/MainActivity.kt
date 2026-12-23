@@ -449,7 +449,8 @@ fun App(vm: MainViewModel) {
                     )
                 }
             ) {
-                Spacer(Modifier.height(8.dp))
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(4.dp))
                 (TABS + ACCOUNT_TAB).forEach { t ->
                     NavigationRailItem(
                         selected = t.on(vm.tab), onClick = { vm.tab = t.id },
@@ -457,6 +458,7 @@ fun App(vm: MainViewModel) {
                     )
                 }
                 NavigationRailItem(selected = false, onClick = { vm.kidsAsk = true }, icon = { Icon(Icons.Filled.Face, null) }, label = { Text("Děti") })
+                }
             }
             Column(
                 Modifier.weight(1f).fillMaxHeight()
