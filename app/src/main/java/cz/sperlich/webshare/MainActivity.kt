@@ -292,7 +292,7 @@ private val TABS = listOf(
     Tab(TAB_MOJE, "Moje", Icons.Filled.Favorite),
 )
 private val ACCOUNT_TAB = Tab(TAB_ACCOUNT, "Účet", Icons.Filled.Settings)
-private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && tab == TAB_FILES)
+private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && (tab == TAB_FILES || tab == TAB_HISTORY))
 
 @Composable
 fun App(vm: MainViewModel) {
@@ -392,6 +392,7 @@ fun App(vm: MainViewModel) {
                 onChart = { chartDetail = it }, onTitle = openTitle, onOpen = { detail = it },
             )
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
+            TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
             TAB_FILES -> Column { MojeSwitch(vm); MyFilesScreen(vm) { detail = it } }
             else -> AccountScreen(vm)
         } }
@@ -851,8 +852,8 @@ fun HistoryList(vm: MainViewModel) {
 
 // ======================= oblíbené =======================
 @Composable
-private fun MojeSwitch(vm: MainViewModel) {
-    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_FILES to "Soubory na Webshare")
+fun MojeSwitch(vm: MainViewModel) {
+    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_HISTORY to "Historie", TAB_FILES to "Soubory")
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
         tabs.forEachIndexed { i, (id, label) ->
             SegmentedButton(
@@ -1075,20 +1076,23 @@ fun AccountScreen(vm: MainViewModel) {
         }
 
         HorizontalDivider()
-        SectionTitle("Titulky")
-        SubtitleSettings()
+        SectionTitle("Přehrávání")
+        val playerPrefs = LocalContext.current.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
+        var autoNext by remember { mutableStateOf(playerPrefs.getBoolean("dalsi_dil", true)) }
+        SettingSwitch("Automaticky pouštět další díl", "Po skončení dílu se za 10 sekund spustí následující. Jde přepnout i přímo v přehrávači", autoNext) {
+            autoNext = it
+            playerPrefs.edit().putBoolean("dalsi_dil", it).apply()
+        }
         var confirmSeen by remember { mutableStateOf(false) }
         val seenCtx = LocalContext.current
         OutlinedButton(
             onClick = { if (confirmSeen) Watched.clear(seenCtx); confirmSeen = !confirmSeen },
             modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
         ) { Text(if (confirmSeen) "Opravdu? Stiskni znovu a smaže se vše" else "Vynulovat všechny viděné filmy a díly") }
-        val playerPrefs = LocalContext.current.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
-        var autoNext by remember { mutableStateOf(playerPrefs.getBoolean("dalsi_dil", true)) }
-        SettingSwitch("Automaticky další díl", "Po skončení dílu seriálu se za 10 s spustí následující", autoNext) {
-            autoNext = it
-            playerPrefs.edit().putBoolean("dalsi_dil", it).apply()
-        }
+
+        HorizontalDivider()
+        SectionTitle("Titulky")
+        SubtitleSettings()
 
         HorizontalDivider()
         SectionTitle("Hledání")

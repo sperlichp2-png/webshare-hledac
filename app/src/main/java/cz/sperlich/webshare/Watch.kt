@@ -108,6 +108,8 @@ object Private {
 
     /** Odstraní, co se dřív zapsalo a podle názvu je pro dospělé. */
     fun clean(ctx: Context) {
+        val past = WatchHistory.read(ctx)
+        past.filterNot { NameParser.looksAdult(it.name) }.let { if (it.size != past.size) WatchHistory.save(ctx, it) }
         val list = WatchStore.list(ctx)
         val bad = list.filter { NameParser.looksAdult(it.name) || NameParser.looksAdult(it.title) }
         if (bad.isEmpty()) return
@@ -149,13 +151,21 @@ object WatchStore {
         prefs(ctx).edit().putString(KEY, arr.toString()).apply()
     }
 
-    fun upsert(ctx: Context, w: Watch) = if (NameParser.looksAdult(w.name)) Unit else save(ctx, listOf(w) + list(ctx).filter { it.key != w.key })
+    fun upsert(ctx: Context, w: Watch) {
+        if (NameParser.looksAdult(w.name)) return
+        WatchHistory.add(ctx, w)
+        save(ctx, listOf(w) + list(ctx).filter { it.key != w.key })
+    }
     fun remove(ctx: Context, ident: String) = save(ctx, list(ctx).filter { it.ident != ident })
     fun removeKey(ctx: Context, key: String) = save(ctx, list(ctx).filter { it.key != key })
 
     /** Dokoukáno: film zmizí, u seriálu zůstane karta s nabídkou dalšího dílu. */
     fun finish(ctx: Context, w: Watch) {
-        if (w.episode != null) upsert(ctx, w.copy(pos = 0L, done = true, time = System.currentTimeMillis())) else remove(ctx, w.ident)
+        val end = w.copy(pos = 0L, done = true, time = System.currentTimeMillis())
+        if (w.episode != null) upsert(ctx, end) else {
+            WatchHistory.add(ctx, end)
+            remove(ctx, w.ident)
+        }
     }
 
     fun clear(ctx: Context) = prefs(ctx).edit().remove(KEY).apply()
