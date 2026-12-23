@@ -365,7 +365,7 @@ class NahledTest {
             val v = vm()
             var show = SeriesFinder.Show(777, "Dlouhy", listOf("Dlouhy", "Long"), (1..5).toList(), emptyList())
             show = SeriesFinder.loadSeason(v, show, 1, { listOf(1, 2, 3) }) { show = it }
-            assertEquals(listOf("Dlouhy S01", "Long S01", "Dlouhy 1x01"), asked.toList())
+            assertEquals(listOf("Dlouhy 1x01", "Dlouhy S01", "Long S01"), asked.sorted()) // dotazy běží zároveň, pořadí je náhodné
             assertTrue(1 in show.loaded && show.items.isEmpty() && !show.complete)
             SeriesFinder.checkRest(v, show) { show = it }
             assertTrue(show.complete && !show.partial)
