@@ -306,7 +306,6 @@ fun App(vm: MainViewModel) {
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var detail by vm::detail
-    var chartDetail by vm::chartDetail
     var versions by vm::versionsReq
     var seriesReq by vm::seriesReq
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -368,6 +367,14 @@ fun App(vm: MainViewModel) {
     }
     BackHandler(enabled = vm.tab != TAB_HOME) { vm.tab = TAB_HOME }
 
+    // Film nebo seriál z plakátu: rovnou se hledá na Webshare, žádný mezikrok.
+    val openChart: (TmdbItem) -> Unit = { t ->
+        if (t.type == "tv") seriesReq = SeriesRequest(t.title, null, t.title, t.id, t)
+        else versions = VersionsRequest(
+            t.title + if (t.year.isNotEmpty()) " (${t.year})" else "", null, t.title, series = false,
+            tmdbId = t.id, titles = listOf(t.title, t.original), year = t.year, info = t,
+        )
+    }
     val openTitle: (FavTitle) -> Unit = { t ->
         if (t.series) seriesReq = SeriesRequest(t.title, null, t.query, t.tmdbId)
         else versions = VersionsRequest(
@@ -386,10 +393,10 @@ fun App(vm: MainViewModel) {
                     g.items, null, g.items.any { it.isSeries },
                 )
             }
-            1 -> ChartsScreen(vm) { chartDetail = it }
+            1 -> ChartsScreen(vm) { openChart(it) }
             TAB_HOME -> HomeTab(
-                vm, onAccount = { vm.tab = TAB_ACCOUNT }, onSeries = { seriesReq = it }, onVersions = { versions = it },
-                onChart = { chartDetail = it }, onTitle = openTitle, onOpen = { detail = it },
+                vm, onAccount = { vm.accountPage = null; vm.tab = TAB_ACCOUNT }, onSeries = { seriesReq = it }, onVersions = { versions = it },
+                onChart = openChart, onTitle = openTitle, onOpen = { detail = it },
             )
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
@@ -448,11 +455,6 @@ fun App(vm: MainViewModel) {
                 Box(Modifier.weight(1f)) { content() }
             }
         }
-    }
-    chartDetail?.let {
-        ChartDetailSheet(vm, it, onFind = { r ->
-            if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query, r.tmdbId) else versions = r
-        }) { chartDetail = null }
     }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
@@ -734,6 +736,9 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
     }
     LaunchedEffect(nearEnd, visible.size) { if (nearEnd) vm.loadMore() }
 
+    val firstResult = remember { FocusRequester() }
+    val anyResult = vm.tvMatches.isNotEmpty() || visible.isNotEmpty()
+    if (anyResult) FocusFirst(firstResult, vm.searchedQuery)
     if (vm.items.isEmpty() && vm.loading) {
         SkeletonList()
         return
@@ -751,7 +756,7 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
                 FilledTonalButton(
                     onClick = { vm.openShow = SeriesRequest(t.title, null, t.title, t.id) },
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.fillMaxWidth().then(if (t == vm.tvMatches.first()) Modifier.focusRequester(firstResult) else Modifier).focusRing(RoundedCornerShape(16.dp)),
                 ) {
                     Text(
                         "📺 Seriál: ${t.title}" + (if (t.year.isNotEmpty()) " (${t.year})" else "") + " – série a díly ›",
@@ -783,7 +788,7 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
         }
         if (groupList != null) {
             items(groupList, key = { "g_" + it.key }) { g ->
-                Box(Modifier.animateItem()) { GroupCard(g) { onOpenGroup(g) } }
+                Box(Modifier.animateItem().then(if (vm.tvMatches.isEmpty() && g == groupList.first()) Modifier.focusRequester(firstResult) else Modifier)) { GroupCard(g) { onOpenGroup(g) } }
             }
         } else {
             items(visible, key = { it.f.ident }) { item ->
@@ -1016,250 +1021,6 @@ fun FavoriteButton(vm: MainViewModel, f: WsFile) {
 
 // ======================= účet a nastavení =======================
 @Composable
-fun AccountScreen(vm: MainViewModel) {
-    val u = vm.user
-    val cs = MaterialTheme.colorScheme
-    val name = u?.username?.ifEmpty { null } ?: vm.store.username
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                .background(cs.surfaceContainerHigh)
-                .padding(20.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(56.dp).clip(CircleShape).background(cs.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        name.take(1).uppercase().ifEmpty { "?" },
-                        style = MaterialTheme.typography.headlineSmall, color = cs.onPrimary, fontWeight = FontWeight.Bold,
-                    )
-                }
-                Spacer(Modifier.width(16.dp))
-                Column {
-                    Text(name, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, fontWeight = FontWeight.Bold)
-                    val status = when {
-                        u == null && vm.userError == null -> "Načítám stav účtu…"
-                        u == null -> vm.userError ?: ""
-                        u.vip -> {
-                            val until = czDate(u.vipUntil)
-                            "⭐ VIP: zbývá ${u.daysLeft} ${daysWord(u.daysLeft)}" + if (until.isNotEmpty()) " (do $until)" else ""
-                        }
-                        else -> "Bez VIP: přehrávání může být pomalé"
-                    }
-                    Text(status, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-
-        SectionTitle("Vzhled")
-        Text("Motiv", style = MaterialTheme.typography.bodyLarge)
-        val modes = listOf("Systém", "Světlý", "Tmavý")
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { i, label ->
-                SegmentedButton(
-                    selected = vm.themeMode == i,
-                    onClick = { vm.setTheme(i) },
-                    shape = SegmentedButtonDefaults.itemShape(index = i, count = modes.size),
-                    modifier = Modifier.focusRing(RoundedCornerShape(12.dp)),
-                ) { Text(label, maxLines = 1) }
-            }
-        }
-        if (canUseDynamicColor) {
-            SettingSwitch("Barvy podle tapety", "Material You: appka převezme barvy z tvé tapety", vm.dynamicColor) {
-                vm.setDynamic(it)
-            }
-        }
-
-        HorizontalDivider()
-        SectionTitle("Přehrávání")
-        val playerPrefs = LocalContext.current.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
-        var autoNext by remember { mutableStateOf(playerPrefs.getBoolean("dalsi_dil", true)) }
-        SettingSwitch("Automaticky pouštět další díl", "Po skončení dílu se za 10 sekund spustí následující. Jde přepnout i přímo v přehrávači", autoNext) {
-            autoNext = it
-            playerPrefs.edit().putBoolean("dalsi_dil", it).apply()
-        }
-        var confirmSeen by remember { mutableStateOf(false) }
-        val seenCtx = LocalContext.current
-        OutlinedButton(
-            onClick = { if (confirmSeen) Watched.clear(seenCtx); confirmSeen = !confirmSeen },
-            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
-        ) { Text(if (confirmSeen) "Opravdu? Stiskni znovu a smaže se vše" else "Vynulovat všechny viděné filmy a díly") }
-
-        HorizontalDivider()
-        SectionTitle("Titulky")
-        SubtitleSettings()
-
-        HorizontalDivider()
-        SectionTitle("Hledání")
-        AdultSwitch(vm)
-        OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Smazat historii hledání") }
-
-        HorizontalDivider()
-        SectionTitle("Žebříčky (TMDB)")
-        Text(
-            if (vm.tmdbKey.isBlank()) "API klíč není nastavený, vložíš ho v záložce Žebříčky."
-            else "API klíč je uložený ✔ (…${vm.tmdbKey.takeLast(4)})",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        if (vm.tmdbKey.isNotBlank()) {
-            OutlinedButton(onClick = { vm.saveTmdbKey("") }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Změnit nebo odebrat klíč") }
-        }
-
-        HorizontalDivider()
-        SectionTitle("Titulky (OpenSubtitles)")
-        OpenSubtitlesSettings()
-
-        HorizontalDivider()
-        SectionTitle("Televize")
-        val ctx = LocalContext.current
-        val scope = rememberCoroutineScope()
-        if (isTvDevice(ctx)) {
-            Text(
-                "Přijímač pro telefon běží. V telefonu zvol u filmu 📺 a vyber „${tvName(ctx)}“." +
-                    localIps().takeIf { it.isNotEmpty() }?.let { "\nIP adresa: ${it.joinToString(", ")}" }.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            val phones = Pairing.phones(ctx)
-            Text(
-                if (phones.isEmpty()) "Zatím žádný spárovaný telefon. V telefonu otevři Účet a zvol Spárovat s televizí."
-                else "Spárované telefony: ${phones.joinToString(", ")}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (phones.isNotEmpty()) OutlinedButton(onClick = { Pairing.forgetAll(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Zrušit všechna spárování") }
-        } else {
-            var textDialog by remember { mutableStateOf(false) }
-            var syncing by remember { mutableStateOf(false) }
-            val saved = TvDiscovery.savedName(ctx)
-            Text(
-                if (saved.isNotEmpty()) "Naposledy použitá: $saved" else "Zatím žádná. Appka televizi najde sama v domácí síti.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            FilledTonalButton(onClick = {
-                scope.launch {
-                    val t = TvLink.target(ctx)
-                    if (t == null) Toast.makeText(ctx, "Televizi s PvS Cinema jsem v síti nenašel. Je zapnutá?", Toast.LENGTH_LONG).show()
-                    else if (TvLink.call(t, "/status", ask = true)?.optBoolean("ok") == true) {
-                        Pairing.setPaired(ctx)
-                        Sync.withTv(ctx, t)
-                        Toast.makeText(ctx, "S televizí ${t.name} je telefon spárovaný ✔", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }, modifier = Modifier.fillMaxWidth()) { Text("🔗 Spárovat s televizí") }
-            var share by remember { mutableStateOf(Sync.enabled(ctx)) }
-            SettingSwitch(
-                "Společné s televizí", "Viděné, oblíbené a rozkoukané budou stejné tady i v televizi. Každý další telefon se zapnutým sdílením je uvidí taky.", share,
-            ) { share = it; Sync.setEnabled(ctx, it) }
-            FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) {
-                Text("⌨️ Napsat text do televize")
-            }
-            FilledTonalButton(
-                enabled = !syncing,
-                onClick = {
-                    syncing = true
-                    scope.launch {
-                        val msg = syncSettingsToTv(ctx, vm)
-                        syncing = false
-                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
-            ) { Text(if (syncing) "Posílám…" else "🔄 Poslat nastavení do televize") }
-            Text(
-                "Pošle přihlášení k Webshare, klíč pro žebříčky, vzhled a nastavení titulků – v televizi pak nic nevyplňuješ.",
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            )
-            if (textDialog) SendTextDialog { textDialog = false }
-        }
-
-        HorizontalDivider()
-        SectionTitle("Přístup do appky")
-        val code = remember { Access.deviceCode(ctx) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Kód tohoto zařízení", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = cs.primary,
-                )
-            }
-            TextButton(modifier = Modifier.focusRing(RoundedCornerShape(50)), onClick = {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("kód", code))
-                Toast.makeText(ctx, "Kód $code zkopírován", Toast.LENGTH_SHORT).show()
-            }) { Text("Kopírovat") }
-        }
-        Text(
-            when {
-                !Access.enabled -> "Kontrola přístupu je zatím vypnutá – appka funguje všude."
-                Access.myName != null -> "✔ Povoleno jako „${Access.myName}“"
-                else -> "Toto zařízení není v seznamu povolených."
-            },
-            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-        )
-        if (Access.server.isNotEmpty() && (Access.myName == "správce" || Storage(ctx).adminKey.isNotEmpty())) {
-            AdminRequests()
-        }
-
-        HorizontalDivider()
-        SectionTitle("Aktualizace")
-        Text("Nainstalovaná verze: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
-        FilledTonalButton(
-            enabled = !Updater.checking && !Updater.downloading,
-            onClick = {
-                scope.launch {
-                    if (Updater.check()) Updater.downloadAndInstall(ctx)
-                    else Toast.makeText(ctx, "Máš nejnovější verzi ${BuildConfig.VERSION_NAME} ✔", Toast.LENGTH_SHORT).show()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
-        ) { Text(if (Updater.checking) "Kontroluji…" else if (Updater.downloading) "Stahuji…" else "⬇️ Zkontrolovat a aktualizovat") }
-        if (!isTvDevice(ctx)) {
-            var tvUpdating by remember { mutableStateOf(false) }
-            FilledTonalButton(
-                enabled = !tvUpdating,
-                onClick = {
-                    tvUpdating = true
-                    scope.launch {
-                        val t = TvLink.target(ctx)
-                        val ok = t != null && TvLink.post(t, "/update", org.json.JSONObject())
-                        tvUpdating = false
-                        Toast.makeText(
-                            ctx,
-                            if (ok) "Televize ${t?.name ?: ""} stahuje novou verzi – potvrď na ní ovladačem Instalovat."
-                            else if (t == null) "Televizi s PvS Cinema jsem v síti nenašel."
-                            else "Televize neodpověděla.",
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
-            ) { Text(if (tvUpdating) "Posílám…" else "📺 Aktualizovat i televizi") }
-        }
-
-        HorizontalDivider()
-        SectionTitle("Účet")
-        FilledTonalButton(onClick = { vm.refreshUser() }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Obnovit stav účtu") }
-        Button(
-            onClick = { vm.logout() },
-            colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
-            modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50)),
-        ) { Text("Odhlásit") }
-
-        Text(
-            "PvS Cinema ${BuildConfig.VERSION_NAME}\n" +
-                "Tip: v přehrávači táhni prstem nahoru a dolů vlevo pro jas, vpravo pro hlasitost. " +
-                "Když video nemá zvuk (DTS), vyber jinou stopu v „Zvuk“, nebo použij „Jiný přehrávač“.",
-            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).focusRing(MaterialTheme.shapes.small).clickable { onChange(!checked) }.padding(vertical = 4.dp),
@@ -1269,7 +1030,9 @@ fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Spacer(Modifier.width(12.dp))
+        // Zaškrtává celý řádek, na televizi je to jedna zastávka ovladače.
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1281,6 +1044,8 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
     val cs = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
+    val playFocus = remember { FocusRequester() }
+    FocusFirst(playFocus, item.f.ident)
     var castMedia by remember { mutableStateOf<CastMedia?>(null) }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val fav = vm.isFavorite(item.f.ident)
@@ -1385,7 +1150,6 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
             Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(item.f.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             ItemTags(item, showQuality = true)
-            if (item.isVideo) WatchedToggle(listOf(item))
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoTile("Velikost", humanSize(item.f.size))
@@ -1420,8 +1184,8 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
             val enabled = !busy && !item.f.password
             if (item.isVideo || item.isAudio) {
                 Button(
-                    onClick = { act("play") }, enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    onClick = { act("play") }, enabled = !item.f.password,
+                    modifier = Modifier.fillMaxWidth().focusRequester(playFocus).height(56.dp),
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
@@ -1457,6 +1221,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
                 }
             }
             FavoriteButton(vm, item.f)
+            if (item.isVideo) WatchedToggle(listOf(item), Modifier.fillMaxWidth())
         }
     }
     castMedia?.let { m -> CastPicker(m) { castMedia = null } }

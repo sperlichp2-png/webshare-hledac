@@ -91,9 +91,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- navigace a vzhled ----------
     var tab by mutableIntStateOf(TAB_HOME)
     var focusSearch by mutableStateOf(false)
+    /** Otevřená stránka nastavení, null = menu. */
+    var accountPage by mutableStateOf<Page?>(null)
     // Otevřená okna drží ViewModel, ať se po návratu z přehrávače nezavřou ani při znovuvytvoření obrazovky.
     var detail by mutableStateOf<Item?>(null)
-    var chartDetail by mutableStateOf<TmdbItem?>(null)
     var versionsReq by mutableStateOf<VersionsRequest?>(null)
     var seriesReq by mutableStateOf<SeriesRequest?>(null)
     var voiceRequest by mutableIntStateOf(0)
@@ -439,6 +440,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) == -1 }
 
     private fun countOnWebshare(t: TmdbItem): Int {
+        if (t.type != "tv") return SeriesFinder.movieFiles(
+            { q, n, o -> api.search(q, "video", "", n, o) }, listOf(t.title, t.original), t.year, deep = false,
+        ).size
         fun count(title: String): Int {
             if (title.isBlank()) return 0
             val q = normTitle(title)
@@ -564,6 +568,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Údaje o filmu pro stránku filmu (jen při přesné shodě názvu). */
+    suspend fun findMovie(req: VersionsRequest): TmdbItem? {
+        val name = req.query ?: req.title.replace(Regex("\\s*\\([12][0-9]{3}\\)$"), "")
+        if (tmdbKey.isBlank() || showAdult || NameParser.looksAdult(name)) return null
+        val year = req.year.ifEmpty { NameParser.year(req.title)?.toString().orEmpty() }
+        val t = tmdb
+        return try {
+            withContext(Dispatchers.IO) {
+                val q = normTitle(name)
+                val same = t.page("search/movie", mapOf("query" to name), 1, "movie").first
+                    .filter { normTitle(it.title) == q || normTitle(it.original) == q }
+                if (req.tmdbId != null) same.firstOrNull { it.id == req.tmdbId } ?: same.firstOrNull()
+                else if (year.isNotEmpty()) same.firstOrNull { it.year == year } else same.firstOrNull()
+            }
+        } catch (e: TmdbException) {
+            null
+        }
+    }
+
     fun charts(): List<ChartDef> = Tmdb.CHARTS.filter { chartKind == "movie" || !it.movieOnly }
     fun genres(): List<Pair<Int, String>> = if (chartKind == "movie") Tmdb.MOVIE_GENRES else Tmdb.TV_GENRES
 
@@ -638,6 +661,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Z žebříčku rovnou hledat na Webshare. */
     fun searchFor(title: String, series: Boolean) {
+        versionsReq = null
+        seriesReq = null
+        detail = null
         cat = if (series) Cat.SERIALY else Cat.FILMY
         tab = 0
         search(title)

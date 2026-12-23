@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -226,7 +227,10 @@ data class VersionsRequest(
     val tmdbId: Int? = null,
     val titles: List<String> = emptyList(),
     val year: String = "",
+    val info: TmdbItem? = null,
 )
+
+fun versionGroupColor(group: String): Color = GROUP_COLORS[group] ?: Color(0xFF757575)
 
 private val versionOrder = compareBy<Version>(
     { LANG_GROUPS.indexOf(it.group) },
@@ -254,14 +258,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
             // Film ze žebříčku: hledat český i původní název a nechat jen soubory, které k filmu opravdu patří.
             try {
                 items = withContext(Dispatchers.IO) {
-                    val queries = (listOf(req.query) + req.titles).filter { it.isNotBlank() }.distinct()
-                    queries.flatMapIndexed { i, q ->
-                        val a = vm.api.search(q, "video", "", 100, 0).files
-                        a + if (i == 0 && a.size >= 100) vm.api.search(q, "video", "", 100, 100).files else emptyList()
-                    }.distinctBy { it.ident }
-                        .filter { SeriesFinder.movieMatches(it.name, queries, req.year) }
-                        .map { Item.of(it) }
-                        .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
+                    SeriesFinder.movieFiles({ q, n, o -> vm.api.search(q, "video", "", n, o) }, listOf(req.query) + req.titles, req.year, deep = true)
                         .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
                 }
             } catch (e: WebshareException) {
@@ -364,88 +361,28 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
         act(best.item, req.autoPlay == "tv")
     }
 
-    ModalBottomSheet(
-        modifier = Modifier.tvFocusFrame(),
+    // Popis a obrázek filmu, i když se přišlo z hledání.
+    var info by remember(req) { mutableStateOf(req.info) }
+    LaunchedEffect(req) { if (info == null && !req.series) info = vm.findMovie(req) }
+
+    val sorted = remember(list, done, vm.infoCache.size) { list?.map { Version(it, vm.infoCache[it.f.ident]) }?.sortedWith(versionOrder) }
+    val adult = list.orEmpty().any { it.f.adult || NameParser.looksAdult(it.f.name) }
+    val name = req.title.removeSuffix(" (${req.year})")
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = cs.surfaceContainerLow,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Text(req.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                "Vyber verzi · seřazeno podle jazyka a kvality" + if (Cast.connected && !Cast.onTvApp) " · nahoře verze se zvukem pro Chromecast" else "",
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+        androidx.compose.material3.Surface(Modifier.fillMaxSize().tvFocusFrame(), color = cs.background) {
+            MoviePage(
+                vm, name, info, req.series, if (req.series || adult) null else info?.title ?: req.query ?: name,
+                sorted, error, done, minOf(list?.size ?: 0, 60), busyIdent,
+                fav = if (req.series || list == null || (list.isEmpty() && info == null) || list.any { it.episode != null }) null else FavTitle(
+                    series = false, title = info?.title ?: name, query = req.query ?: name, tmdbId = req.tmdbId ?: info?.id,
+                    poster = info?.poster.orEmpty().ifEmpty { list.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() },
+                    year = req.year.ifEmpty { info?.year.orEmpty() }, original = req.titles.getOrNull(1) ?: info?.original.orEmpty(), adult = adult,
+                ),
+                onClose = onClose, onPlay = { i, tv -> act(i, tv) }, onDetail = onOpenDetail,
             )
-            WatchedToggle(list.orEmpty())
-            if (!req.series && !list.isNullOrEmpty() && list.all { it.episode == null }) {
-                val name = req.title.removeSuffix(" (${req.year})")
-                FavTitleButton(
-                    FavTitle(
-                        series = false, title = name, query = req.query ?: name, tmdbId = req.tmdbId,
-                        poster = list.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty(), year = req.year,
-                        original = req.titles.getOrNull(1).orEmpty(),
-                        adult = list.any { NameParser.looksAdult(it.f.name) },
-                    )
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            val total = list?.size ?: 0
-            when {
-                list == null -> Row(Modifier.padding(vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Hledám na Webshare…")
-                }
-                error != null -> Text(error ?: "", color = cs.error, modifier = Modifier.padding(vertical = 16.dp))
-                list.isEmpty() -> EmptyState("🤷", "Na Webshare nic", "Zkus hledat podle původního názvu.")
-                else -> {
-                    val loading = done < minOf(total, 60)
-                    if (loading) {
-                        Text(
-                            "Zjišťuji jazyk a kvalitu… $done / ${minOf(total, 60)}",
-                            style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
-                        )
-                        LinearProgressIndicator(
-                            progress = { done.toFloat() / minOf(total, 60).coerceAtLeast(1) },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        )
-                    }
-                    val versions = list.map { Version(it, vm.infoCache[it.f.ident]) }
-                    val sorted = versions.sortedWith(versionOrder)
-                    val best = sorted.first()
-                    AmberButton(
-                        "Pustit nejlepší · ${best.group}" + (if (best.quality.isNotEmpty()) " · ${best.quality}" else ""),
-                        busyIdent == best.item.f.ident, Modifier.fillMaxWidth(),
-                    ) { act(best.item, Cast.connected) }
-                    val maxH = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
-                    LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        var lastGroup = ""
-                        sorted.forEach { v ->
-                            if (v.group != lastGroup) {
-                                lastGroup = v.group
-                                val count = sorted.count { it.group == v.group }
-                                item(key = "h_" + v.group) {
-                                    Row(Modifier.padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Tag(v.group, GROUP_COLORS[v.group] ?: cs.secondary)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                            item(key = v.item.f.ident) {
-                                VersionRow(
-                                    v,
-                                    busy = busyIdent == v.item.f.ident,
-                                    onOpen = { onOpenDetail(v.item) },
-                                    onPlay = { act(v.item, false) },
-                                    onCast = if (isTvDevice(ctx)) null else ({ act(v.item, true) }),
-                                )
-                            }
-                        }
-                        item(key = "konec") { Spacer(Modifier.height(24.dp)) }
-                    }
-                }
-            }
         }
     }
     castMedia?.let { m -> CastPicker(m) { castMedia = null } }
@@ -454,9 +391,10 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 @Composable
 fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Row(
-        Modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp))
-            .clickable(onClick = onOpen).padding(horizontal = 10.dp, vertical = 8.dp),
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHigh)
+            .clickable(onClick = onPlay).padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -484,21 +422,18 @@ fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit
                 Text("⚠ přes Chromecast bez zvuku (v TV appce hraje)", style = MaterialTheme.typography.labelSmall, color = cs.error)
             }
         }
-        if (busy) {
-            CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
-        } else {
-            if (onCast != null) {
-                FilledTonalIconButton(onClick = onCast, modifier = Modifier.size(42.dp)) { Text("📺", fontSize = 17.sp) }
-                Spacer(Modifier.width(4.dp))
-            }
-            FilledIconButton(onClick = onPlay, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.PlayArrow, "Přehrát") }
-        }
+        if (busy) CircularProgressIndicator(Modifier.padding(start = 10.dp).size(24.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Filled.PlayArrow, "Pustit", tint = cs.primary, modifier = Modifier.padding(start = 8.dp))
+    }
+    if (onCast != null) androidx.compose.material3.IconButton(onClick = onCast) {
+        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_tv), "Pustit na televizi")
+    }
+    androidx.compose.material3.IconButton(onClick = onOpen) { Icon(Icons.Filled.MoreVert, "Podrobnosti a stažení") }
     }
 }
 
-
 // ======================= seriál: série → díly → verze =======================
-data class SeriesRequest(val title: String, val items: List<Item>?, val query: String?, val tmdbId: Int? = null)
+data class SeriesRequest(val title: String, val items: List<Item>?, val query: String?, val tmdbId: Int? = null, val info: TmdbItem? = null)
 
 @Composable
 fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsRequest) -> Unit, onClose: () -> Unit) {
@@ -640,7 +575,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                 },
                 starting = starting, onGoOn = { goOn() },
                 seasons = episodesBySeason, current = current, onSeason = { season = it }, filling = filling, epInfo = epInfo,
-                watch = watch, onClose = onClose,
+                watch = watch, onClose = onClose, vm = vm, info = req.info,
                 onPack = { onPickEpisode(VersionsRequest("${req.title} – $current. série", it, null, true)) },
                 onEpisode = { ep, files -> onPickEpisode(VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)) },
             )

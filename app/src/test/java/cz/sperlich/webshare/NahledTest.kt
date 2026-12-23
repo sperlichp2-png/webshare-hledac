@@ -115,7 +115,7 @@ class NahledTest {
     private fun Serial() = SeriesPage(
         "Noční vlak", null, false, null, emptyList(), {}, FavTitle(true, "Noční vlak", "Noční vlak"), "Pokračovat 4. dílem", false, {},
         mapOf(1 to Triple(emptyList(), TreeMap(eps.take(3).associate { it.episode!!.second to listOf(it) }), 3), 2 to Triple(emptyList(), TreeMap(eps.associate { it.episode!!.second to listOf(it) }), 8)),
-        2, {}, false, mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), vm().watching.first(), {}, {}, { _, _ -> },
+        2, {}, filling = false, epInfo = mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), watch = vm().watching.first(), onClose = {}, onPack = {}, onEpisode = { _, _ -> },
     )
 
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
@@ -149,6 +149,38 @@ class NahledTest {
         assertEquals(1, WatchHistory.read(app).size)
         val d = java.time.LocalDate.of(2026, 12, 23)
         assertEquals(listOf("Dnes", "Včera", "Neděle 20. 12."), listOf(0L, 1L, 3L).map { dayLabel(d.minusDays(it), d) })
+    }
+
+    @Composable
+    private fun Film(v: MainViewModel, onPlay: (Item, Boolean) -> Unit = { _, _ -> }) {
+        val i = TmdbItem(9, "movie", "Noční vlak", "Night Train", "2024", "Průvodčí najde v posledním vagonu kufr, který nikomu nepatří. Do další stanice zbývá hodina a vlak nikde nestaví.", "", "", 7.8, 900, listOf("Thriller", "Drama"))
+        val l = listOf("Nocni.vlak.2024.1080p.CZ.dabing.mkv", "Nocni.vlak.2024.720p.CZ.dabing.mkv", "Night.Train.2024.2160p.EN.mkv").mapIndexed { n, f -> Version(Item.of(file("v$n", f)), null) }
+        MoviePage(v, "Noční vlak", i, false, "Noční vlak", l, null, 3, 3, null, FavTitle(false, "Noční vlak", "Noční vlak"), {}, onPlay, {})
+    }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun filmTelefon() { val v = vm(); shot("d-film-telefon") { Film(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun filmTv() {
+        val v = vm()
+        var hraje: String? = null
+        // Bez jediné šipky: první OK musí pustit nejlepší verzi, ne oblíbené ani viděno.
+        tvShot("e-film-tv", emptyList()) { Film(v) { i, _ -> hraje = i.f.ident } }
+        rule.runOnUiThread {
+            val d = rule.activity.window.decorView
+            d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, 23))
+            d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, 23))
+        }
+        rule.waitForIdle()
+        assertEquals("v0", hraje)
+        assertTrue(FavTitles.read(app).isEmpty() && Watched.raw(app).isEmpty())
+    }
+
+    private fun stranka(name: String, p: Page) { val v = vm(); v.accountPage = p; shot(name) { AccountScreen(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetTelevize() = stranka("a-ucet-televize", Page.TELEVIZE)
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetHistorie() = stranka("b-ucet-historie", Page.HISTORIE)
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun ucetTv() { val v = vm(); tvShot("c-ucet-tv", listOf(20, 20)) { AccountScreen(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun vsechnyStranky() {
+        val v = vm()
+        rule.setContent { AppTheme(2, false) { AccountScreen(v) } }
+        Page.entries.forEach { p -> rule.runOnUiThread { v.accountPage = p }; rule.waitForIdle() }
     }
 
     private fun prehravac(name: String) {
@@ -225,6 +257,24 @@ class NahledTest {
         WatchStore.finish(app, Watch("p", "Some.porn.S01E01.mkv", "x", "", "mkv", 1, 0, 0, 1))
         Watched.mark(app, "p", "Some.porn.video.mkv")
         assertTrue(WatchStore.list(app).isEmpty() && Watched.raw(app).isEmpty())
+    }
+
+    @Test fun zlatovlaska1973() {
+        fun f(n: String) = WsFile(n, n, "mkv", 1_500_000_000L, "")
+        val asked = ArrayList<String>()
+        // Holý název vrátí samé nové filmy, starý se najde až s rokem.
+        val search = { q: String, n: Int, _: Int ->
+            asked.add(q)
+            if (q.endsWith("1973")) SearchResult(2, listOf(f("Zlatovlaska (1973) CZ pohadka.mkv"), f("Zlatovlaska 2025 vs 1973 trailer.mkv")))
+            else SearchResult(300, (1..n).map { f("Zlatovlaska.2025.1080p.CZ.v$it.mkv") })
+        }
+        for (deep in listOf(false, true)) {
+            val r = SeriesFinder.movieFiles(search, listOf("Zlatovláska", "Zlatovláska"), "1973", deep)
+            assertEquals(listOf("Zlatovlaska (1973) CZ pohadka.mkv"), r.map { it.f.name })
+        }
+        asked.clear()
+        SeriesFinder.movieFiles({ q, _, _ -> asked.add(q); SearchResult(0, emptyList()) }, listOf("Něco"), "2000", true)
+        assertEquals(listOf("Něco"), asked)
     }
 
     @Test fun parovani() {

@@ -23,6 +23,7 @@ object SeriesFinder {
         val poster: String = "",
         val backdrop: String = "",
         val rating: Double = 0.0,
+        val overview: String = "",
     )
 
     private val filled = ConcurrentHashMap<String, Long>()
@@ -97,9 +98,35 @@ object SeriesFinder {
             .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
             .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
         if (added.isEmpty()) return latest
-        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster, latest.backdrop, latest.rating)
+        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster, latest.backdrop, latest.rating, latest.overview)
         cache[latest.id]?.let { (ts, _) -> cache[latest.id] = ts to out }
         return out
+    }
+
+    /**
+     * Soubory jednoho filmu. Stejný název má často víc filmů (Zlatovláska 1955, 1973 a 2025) a ten nejnovější
+     * zaplní první výsledky, proto se hledá i „Název rok“ – jako v Kodi. deep = všechny verze, jinak stačí zjistit, že nějaká je.
+     * Když Webshare na samotný název nevrátí vůbec nic, jeho varianty se už nezkoušejí.
+     */
+    fun movieFiles(search: (String, Int, Int) -> SearchResult, titles: List<String>, year: String, deep: Boolean): List<Item> {
+        val names = titles.filter { it.isNotBlank() }.distinctBy { normTitle(it).ifEmpty { it } }.take(3)
+        val out = LinkedHashMap<String, Item>()
+        fun add(r: SearchResult) = r.files.forEach { f ->
+            if (f.ident !in out && movieMatches(f.name, names, year)) {
+                val i = Item.of(f)
+                if (i.isVideo && !NameParser.isTrailer(f.name, f.size)) out[f.ident] = i
+            }
+        }
+        for (n in names) {
+            val r = search(n, if (deep) 100 else 40, 0)
+            add(r)
+            if (r.total == 0 || (!deep && out.isNotEmpty())) continue
+            if (year.isNotEmpty()) add(search("$n $year", if (deep) 100 else 40, 0))
+            val plain = NameParser.stripDiacritics(n)
+            if (plain != n && (deep || out.isEmpty())) add(search(if (year.isEmpty()) plain else "$plain $year", if (deep) 100 else 40, 0))
+            if (deep && r.total > 100) add(search(n, 100, 100))
+        }
+        return out.values.toList()
     }
 
     /** null = TMDB seriál nezná nebo na Webshare k němu nic není (použije se obyčejné hledání). */
@@ -146,7 +173,7 @@ object SeriesFinder {
                 .filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
                 .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
             if (items.isEmpty()) return null
-            val show = Show(id, info.title, titles, info.seasons, items, info.poster, info.backdrop, info.rating)
+            val show = Show(id, info.title, titles, info.seasons, items, info.poster, info.backdrop, info.rating, info.overview)
             if (!failed) cache[id] = System.currentTimeMillis() to show
             show
         } catch (e: TmdbException) {
