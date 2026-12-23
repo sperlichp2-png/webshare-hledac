@@ -371,7 +371,13 @@ fun App(vm: MainViewModel) {
                 )
             }
             1 -> ChartsScreen(vm) { chartDetail = it }
-            2 -> FavoritesScreen(vm) { detail = it }
+            2 -> FavoritesScreen(vm, onTitle = { t ->
+                if (t.series) seriesReq = SeriesRequest(t.title, null, t.query, t.tmdbId)
+                else versions = VersionsRequest(
+                    t.title + if (t.year.isNotEmpty()) " (${t.year})" else "", null, t.query, series = false,
+                    tmdbId = t.tmdbId, titles = listOf(t.title, t.original), year = t.year,
+                )
+            }) { detail = it }
             3 -> MyFilesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
         }
@@ -435,7 +441,7 @@ fun App(vm: MainViewModel) {
     vm.openShow?.let { seriesReq = it; vm.openShow = null }
     seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
-    detail?.let { DetailSheet(vm, it) { detail = null } }
+    detail?.let { DetailSheet(vm, it, onPlayed = { versions = null; detail = null }) { detail = null } }
     CastRemoteSheet(onVoice = { if (Cast.onTvApp) tvVoice() else phoneVoice() })
     val castMsg = Cast.message
     LaunchedEffect(castMsg) {
@@ -829,7 +835,8 @@ fun HistoryList(vm: MainViewModel) {
 
 // ======================= oblíbené =======================
 @Composable
-fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
+fun FavoritesScreen(vm: MainViewModel, onTitle: (FavTitle) -> Unit, onOpen: (Item) -> Unit) {
+    val titles = FavTitles.list(LocalContext.current).filter { vm.showAdult || !it.adult }
     // Složky: "" = všechny bez složky, vlastní složky podle názvu, ADULT = 🔞 pro dospělé.
     val ADULT = "\u0000adult"
     var folder by rememberSaveable { mutableStateOf("") }
@@ -872,6 +879,7 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                         shape = RoundedCornerShape(50), modifier = Modifier.focusRing(RoundedCornerShape(50)),
                     )
                 }
+                if (folder == "" && titles.isNotEmpty()) FavTitlesRow(titles, onTitle)
                 if (folder != "" && folder != ADULT) {
                     TextButton(onClick = { confirmDelete = true }) {
                         Text("Smazat složku „$folder“", color = MaterialTheme.colorScheme.error)
@@ -879,7 +887,7 @@ fun FavoritesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                 }
             }
         }
-        if (list.isEmpty()) {
+        if (list.isEmpty() && (folder != "" || titles.isEmpty())) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 when (folder) {
                     ADULT -> EmptyState("🔞", "Složka je prázdná", "Sem se samy řadí oblíbené z kategorie Erotika.")
@@ -1217,7 +1225,7 @@ fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (
 
 // ======================= detail souboru =======================
 @Composable
-fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
+fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
@@ -1264,6 +1272,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onClose: () -> Unit) {
                         ctx.startActivity(
                             playerIntent(ctx, item, link, item.title + ep, vm.cat == Cat.EROTIKA)
                         )
+                        onPlayed()
                     }
                     "other" -> {
                         val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(link), mimeFor(item))

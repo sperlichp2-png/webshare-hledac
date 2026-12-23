@@ -20,6 +20,7 @@ object SeriesFinder {
         val titles: List<String>,
         val seasons: List<Int>,
         val items: List<Item>,
+        val poster: String = "",
     )
 
     private val cache = ConcurrentHashMap<Int, Pair<Long, Show>>()
@@ -85,7 +86,7 @@ object SeriesFinder {
             .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
             .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
         if (added.isEmpty()) return latest
-        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added)
+        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster)
         cache[latest.id]?.let { (ts, _) -> cache[latest.id] = ts to out }
         return out
     }
@@ -134,7 +135,7 @@ object SeriesFinder {
                 .filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
                 .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
             if (items.isEmpty()) return null
-            val show = Show(id, info.title, titles, info.seasons, items)
+            val show = Show(id, info.title, titles, info.seasons, items, info.poster)
             if (!failed) cache[id] = System.currentTimeMillis() to show
             show
         } catch (e: TmdbException) {

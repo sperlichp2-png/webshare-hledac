@@ -325,12 +325,15 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                         link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident,
                         name = item.f.name, type = item.f.type, size = item.f.size, adult = NameParser.looksAdult(item.f.name),
                     )
-                    if (!Cast.playOnConnected(media)) {
+                    if (Cast.playOnConnected(media)) {
+                        onClose()
+                    } else {
                         // Zkusit naposledy použitou televizi s PvS Cinema, jinak nabídnout výběr.
                         val host = TvDiscovery.savedHost(ctx)
                         val name = if (host.isNotEmpty()) withContext(Dispatchers.IO) { TvDiscovery.probe(host) } else null
                         if (name != null) {
                             Cast.playOnTvApp(TvTarget(TvDiscovery.savedName(ctx).ifEmpty { name }, host, TvReceiverService.PORT), media)
+                            onClose()
                         } else {
                             castMedia = media
                         }
@@ -339,6 +342,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     ctx.startActivity(
                         playerIntent(ctx, item, link, item.title + ep, false)
                     )
+                    onClose()
                 }
             } catch (e: WebshareException) {
                 Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
@@ -373,6 +377,17 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
             WatchedToggle(list.orEmpty())
+            if (!req.series && !list.isNullOrEmpty() && list.all { it.episode == null }) {
+                val name = req.title.removeSuffix(" (${req.year})")
+                FavTitleButton(
+                    FavTitle(
+                        series = false, title = name, query = req.query ?: name, tmdbId = req.tmdbId,
+                        poster = list.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty(), year = req.year,
+                        original = req.titles.getOrNull(1).orEmpty(),
+                        adult = list.any { NameParser.looksAdult(it.f.name) },
+                    )
+                )
+            }
             Spacer(Modifier.height(8.dp))
             val total = list?.size ?: 0
             when {
@@ -578,6 +593,18 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                         "📺 " + (if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else show?.title ?: req.title),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                }
+                if (!list.isNullOrEmpty()) {
+                    val name = if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else show?.title ?: req.title
+                    FavTitleButton(
+                        FavTitle(
+                            series = true, title = name,
+                            query = if (chooseTitle) name else req.query ?: req.title,
+                            tmdbId = show?.id ?: req.tmdbId,
+                            poster = show?.poster.orEmpty().ifEmpty { shownItems?.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() },
+                            adult = shownItems.orEmpty().any { NameParser.looksAdult(it.f.name) },
+                        )
                     )
                 }
                 when {

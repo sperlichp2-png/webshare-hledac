@@ -404,6 +404,13 @@ fun ChartDetailSheet(vm: MainViewModel, item: TmdbItem, onFind: (VersionsRequest
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(4.dp))
+            FavTitleButton(
+                FavTitle(
+                    series = series, title = item.title, query = item.title, tmdbId = item.id,
+                    poster = item.poster, year = if (series) "" else item.year, original = item.original,
+                ),
+                Modifier.fillMaxWidth(),
+            )
             val shown = item.title + if (item.year.isNotEmpty() && !series) " (${item.year})" else ""
             Button(
                 onClick = {
