@@ -68,6 +68,7 @@ class NahledTest {
             android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnTouchModeChanged", Boolean::class.javaPrimitiveType)
                 .apply { isAccessible = true }.invoke(d.viewTreeObserver, false)
         }
+        rule.runOnUiThread { rule.activity.window.decorView.requestFocus(View.FOCUS_DOWN) }
         rule.waitForIdle()
         keys.forEach { k ->
             rule.runOnUiThread {
@@ -180,6 +181,24 @@ class NahledTest {
             app.resources.getValue(id, v, true)
             println("OVLADAC ikona ${v.string}")
         }
+    }
+
+    @Test fun dospeleSeNezapisuje() {
+        WatchStore.save(app, emptyList())
+        Watched.replace(app, emptySet())
+        val s = Storage(app)
+        val item = Item.of(file("nevinny", "Letni.video.2020.mkv"))
+        s.showAdult = false
+        assertFalse(playerIntent(app, item, "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, true))
+        assertTrue(playerIntent(app, Item.of(file("z", "a.mkv").copy(adult = true)), "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, false))
+        s.setPin("1234")
+        s.showAdult = true
+        assertTrue(playerIntent(app, item, "x", "x").getBooleanExtra(PlayerActivity.EXTRA_ADULT, false))
+        s.showAdult = false
+        WatchStore.upsert(app, Watch("p", "Some.porn.video.mkv", "x", "", "mkv", 1, 60_000, 600_000, 1))
+        WatchStore.finish(app, Watch("p", "Some.porn.S01E01.mkv", "x", "", "mkv", 1, 0, 0, 1))
+        Watched.mark(app, "p", "Some.porn.video.mkv")
+        assertTrue(WatchStore.list(app).isEmpty() && Watched.raw(app).isEmpty())
     }
 
     @Test fun parovani() {

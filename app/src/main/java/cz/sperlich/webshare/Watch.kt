@@ -99,6 +99,25 @@ fun watchUnfinished(pos: Long, dur: Long): Boolean {
     return pos < dur - tail
 }
 
+/**
+ * Obsah pro dospělé se nikam nezapisuje: ani do rozkoukaných, viděných, pozic, historie, ani do televize.
+ * Protože název souboru nemusí nic prozradit, neukládá se nic, co se pustí při odemčeném 18+.
+ */
+object Private {
+    fun noTrace(name: String, adult: Boolean = false) = adult || Storage.adultUnlocked || NameParser.looksAdult(name)
+
+    /** Odstraní, co se dřív zapsalo a podle názvu je pro dospělé. */
+    fun clean(ctx: Context) {
+        val list = WatchStore.list(ctx)
+        val bad = list.filter { NameParser.looksAdult(it.name) || NameParser.looksAdult(it.title) }
+        if (bad.isEmpty()) return
+        WatchStore.save(ctx, list - bad.toSet())
+        val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
+        bad.forEach { pos.remove(it.ident) }
+        pos.apply()
+    }
+}
+
 object WatchStore {
     private const val KEY = "rozkoukane"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE)
@@ -130,7 +149,7 @@ object WatchStore {
         prefs(ctx).edit().putString(KEY, arr.toString()).apply()
     }
 
-    fun upsert(ctx: Context, w: Watch) = save(ctx, listOf(w) + list(ctx).filter { it.key != w.key })
+    fun upsert(ctx: Context, w: Watch) = if (NameParser.looksAdult(w.name)) Unit else save(ctx, listOf(w) + list(ctx).filter { it.key != w.key })
     fun remove(ctx: Context, ident: String) = save(ctx, list(ctx).filter { it.ident != ident })
     fun removeKey(ctx: Context, key: String) = save(ctx, list(ctx).filter { it.key != key })
 
@@ -198,7 +217,7 @@ fun playerIntent(ctx: Context, item: Item, link: String, title: String, adult: B
         .putExtra(PlayerActivity.EXTRA_IMG, item.f.img)
         .putExtra(PlayerActivity.EXTRA_TYPE, item.f.type)
         .putExtra(PlayerActivity.EXTRA_SIZE, item.f.size)
-        .putExtra(PlayerActivity.EXTRA_ADULT, adult || NameParser.looksAdult(item.f.name))
+        .putExtra(PlayerActivity.EXTRA_ADULT, Private.noTrace(item.f.name, adult || item.f.adult))
 
 @Composable
 fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: (() -> Unit)? = null) {

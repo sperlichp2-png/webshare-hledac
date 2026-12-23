@@ -121,6 +121,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        Private.clean(app)
         store.showAdult = false // po otevření appky je 18+ vždy zamčené
     }
     var showAdult by mutableStateOf(false)
@@ -136,9 +137,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAdultVisible(on: Boolean) {
         showAdult = on
         store.showAdult = on
-        if (!on && cat == Cat.EROTIKA) {
+        if (!on) {
+            // Po zamčení nesmí na obrazovce zůstat ani poslední hledání.
             clearSearch()
-            selectCat(Cat.VIDEO)
+            tvMatches.clear()
+            detail = null
+            versionsReq = null
+            seriesReq = null
+            if (cat == Cat.EROTIKA) selectCat(Cat.VIDEO)
         }
     }
 

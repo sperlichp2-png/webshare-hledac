@@ -120,6 +120,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var hint: TextView
 
     private var ident = ""
+    private val adultPlay get() = intent.getBooleanExtra(EXTRA_ADULT, false)
     private var titleView: TextView? = null
     private var nextDialog: AlertDialog? = null
     private var nextTicker: Runnable? = null
@@ -759,7 +760,7 @@ class PlayerActivity : ComponentActivity() {
         val startExtra = intent.getLongExtra(EXTRA_START, -1L)
         val recreated = pendingStart != null
         val saved = pendingStart ?: savedInstanceState?.getLong("pos")
-            ?: if (startExtra >= 0) startExtra else if (ident.isNotEmpty()) positions.getLong(ident, 0L) else 0L
+            ?: if (startExtra >= 0) startExtra else if (ident.isNotEmpty() && !adultPlay) positions.getLong(ident, 0L) else 0L
         pendingStart = null
         if (saved > 0) p.seekTo(saved)
 
@@ -958,7 +959,7 @@ class PlayerActivity : ComponentActivity() {
                 val p = player ?: return@launch
                 val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
-                setIntent(playerIntent(this@PlayerActivity, next, link, next.title + ep).putExtra(EXTRA_TV, wasTv))
+                setIntent(playerIntent(this@PlayerActivity, next, link, next.title + ep, adultPlay).putExtra(EXTRA_TV, wasTv))
                 mediaUrl = link
                 ident = next.f.ident
                 title = next.title + ep
@@ -982,7 +983,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun buildMediaItem(): MediaItem = MediaItem.Builder()
         .setUri(mediaUrl)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(if (adultPlay) "PvS Cinema" else title).build())
         .setSubtitleConfigurations(extraSubs.toList())
         .build()
 
@@ -1507,7 +1508,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun savePosition() {
         val p = player ?: return
-        if (ident.isEmpty()) return
+        if (ident.isEmpty() || adultPlay) return // 18+: žádná pozice, nic v rozkoukaných ani viděných
         val pos = p.currentPosition
         val dur = p.duration
         val edit = positions.edit()

@@ -143,7 +143,8 @@ object Cast {
     }
 
     /** Pustí video ve PvS Cinema na televizi. */
-    fun playOnTvApp(t: TvTarget, m: CastMedia) {
+    fun playOnTvApp(t: TvTarget, media: CastMedia) {
+        val m = media.copy(adult = Private.noTrace(media.name.ifEmpty { media.title }, media.adult))
         // Případné vysílání přes Chromecast ukončit.
         if (client != null) {
             try {

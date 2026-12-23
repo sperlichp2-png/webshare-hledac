@@ -53,7 +53,7 @@ object Watched {
     }
 
     fun mark(ctx: Context, ident: String, name: String) {
-        if (ident.isEmpty()) return
+        if (ident.isEmpty() || NameParser.looksAdult(name)) return
         val old = all(ctx)
         val k = keys(ident, name)
         if (!old.containsAll(k)) save(ctx, old + k)
@@ -91,7 +91,7 @@ fun WatchedBadge(modifier: Modifier = Modifier) {
 @Composable
 fun WatchedToggle(files: List<Item>, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    if (files.isEmpty()) return
+    if (files.isEmpty() || files.any { it.f.adult || NameParser.looksAdult(it.f.name) }) return
     val seen = Watched.has(ctx, files)
     OutlinedButton(
         onClick = { Watched.set(ctx, files, !seen) },

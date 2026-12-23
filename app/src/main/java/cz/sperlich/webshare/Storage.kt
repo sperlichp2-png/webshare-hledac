@@ -84,6 +84,9 @@ class Storage(ctx: Context) {
         set(v) { adultUntil = if (v) System.currentTimeMillis() + ADULT_MS else 0L }
 
     companion object {
+        /** Je právě odemčené 18+? */
+        val adultUnlocked: Boolean get() = System.currentTimeMillis() < adultUntil
+
         fun favOf(o: JSONObject) = WsFile(
             ident = o.optString("ident"), name = o.optString("name"), type = o.optString("type"), size = o.optLong("size"),
             img = o.optString("img"), positive = o.optInt("pos"), negative = o.optInt("neg"), password = o.optBoolean("pw"),
