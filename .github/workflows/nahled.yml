@@ -1,7 +1,7 @@
 name: Nahled obrazovek
 on:
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, mereni]
 jobs:
   nahled:
     runs-on: ubuntu-latest

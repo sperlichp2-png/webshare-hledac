@@ -210,6 +210,23 @@ class NahledTest {
         assertEquals(1 to 5, NameParser.episode("Serial 1x05.mkv"))
     }
 
+    @Test fun zachranaPrehravani() {
+        assertEquals(Rescue.Step.RETRY, Rescue.next(2001, 0, false)) // síť
+        assertEquals(Rescue.Step.FRESH, Rescue.next(2001, 2, false))
+        assertEquals(Rescue.Step.FRESH, Rescue.next(2004, 0, false)) // odmítnutý odkaz
+        assertEquals(Rescue.Step.OTHER, Rescue.next(2004, 0, true))
+        assertEquals(Rescue.Step.OTHER, Rescue.next(4003, 0, false)) // dekodér
+        fun f(n: String, mb: Long = 900) = WsFile(n, n, "mkv", mb * 1024 * 1024, "")
+        val all = listOf(f("Vlak S01E02 EN 1080p.mkv"), f("Vlak S01E02 CZ 1080p x265.mkv", 1200), f("Vlak S01E02 CZ 720p.mkv"), f("Vlak S01E03 CZ 1080p.mkv"), f("Jiny vlak S01E02 CZ.mkv"), f("Vlak S01E02 CZ 1080p.mkv"))
+        val search = { _: String, _: Int, _: Int -> SearchResult(all.size, all) }
+        val from = Item.of(all[5])
+        assertEquals(listOf("Vlak S01E02 CZ 1080p x265.mkv", "Vlak S01E02 CZ 720p.mkv", "Vlak S01E02 EN 1080p.mkv"), Rescue.others(search, from, setOf(from.f.ident), false).map { it.f.name })
+        // Když soubor neumí dekodér, přednost má méně náročná verze.
+        assertEquals("Vlak S01E02 CZ 720p.mkv", Rescue.others(search, from, setOf(from.f.ident), false, easier = true).first().f.name)
+        val m = listOf(f("Majak 2019 CZ.mkv"), f("Majak 2019 CZ 720p.avi"), f("Majak 2003 CZ.mkv"))
+        assertEquals(listOf("Majak 2019 CZ 720p.avi"), Rescue.others({ _, _, _ -> SearchResult(3, m) }, Item.of(m[0]), setOf(m[0].ident), false).map { it.f.name })
+    }
+
     /** Nabídnou se jen série, které existují, a to bez zbytečných dotazů. */
     @Test fun jenDostupneSerie() = kotlinx.coroutines.runBlocking {
         fun f(n: String) = WsFile(n, n, "mkv", 300L * 1024 * 1024, "")

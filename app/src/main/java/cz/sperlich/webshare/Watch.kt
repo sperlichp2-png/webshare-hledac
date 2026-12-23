@@ -191,8 +191,15 @@ suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): 
             val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(next.f.ident, 0L)
             w = Watch(next.f.ident, next.f.name, next.title + ep, next.f.img, next.f.type, next.f.size, pos, 0L, 0L)
         }
-        val item = Item.of(w.toWsFile())
-        val link = withContext(Dispatchers.IO) { vm.api.fileLink(w.ident, "video_stream") }
+        val wanted = Item.of(w.toWsFile())
+        val (item, link) = withContext(Dispatchers.IO) { Rescue.link(vm.api, wanted, vm.showAdult) }
+        if (item.f.ident != w.ident) {
+            // Soubor z Webshare zmizel: jiná verze téhož od stejného místa.
+            Toast.makeText(ctx, "Původní soubor už na Webshare není, pouštím jinou verzi.", Toast.LENGTH_LONG).show()
+            WatchStore.remove(ctx, w.ident)
+            ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit().putLong(item.f.ident, w.pos).commit()
+            w = w.copy(ident = item.f.ident, name = item.f.name, img = item.f.img.ifEmpty { w.img }, type = item.f.type, size = item.f.size)
+        }
         if (!tv) {
             ctx.startActivity(playerIntent(ctx, item, link, w.title))
             return null

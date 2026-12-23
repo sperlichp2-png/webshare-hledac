@@ -12,16 +12,7 @@ import java.util.UUID
 class Storage(ctx: Context) {
     private val prefs: SharedPreferences = ctx.getSharedPreferences("nastaveni", Context.MODE_PRIVATE)
 
-    private val secure: SharedPreferences = try {
-        val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(
-            ctx, "ucet", key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    } catch (e: Exception) {
-        ctx.getSharedPreferences("ucet_zaloha", Context.MODE_PRIVATE)
-    }
+    private val secure: SharedPreferences by lazy { secureOf(ctx) }
 
     val token: String get() = secure.getString("token", "") ?: ""
     val username: String get() = secure.getString("user", "") ?: ""
@@ -84,6 +75,27 @@ class Storage(ctx: Context) {
         set(v) { adultUntil = if (v) System.currentTimeMillis() + ADULT_MS else 0L }
 
     companion object {
+        private var secured: Pair<Context, SharedPreferences>? = null
+
+        /** Šifrované úložiště se otevírá pomalu (klíč v Keystore), proto jen jednou za běh aplikace. */
+        @Synchronized
+        private fun secureOf(c: Context): SharedPreferences {
+            val ctx = c.applicationContext ?: c
+            secured?.let { if (it.first === ctx) return it.second }
+            val p = try {
+                val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                EncryptedSharedPreferences.create(
+                    ctx, "ucet", key,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                )
+            } catch (e: Exception) {
+                ctx.getSharedPreferences("ucet_zaloha", Context.MODE_PRIVATE)
+            }
+            secured = ctx to p
+            return p
+        }
+
         /** Je právě odemčené 18+? */
         val adultUnlocked: Boolean get() = System.currentTimeMillis() < adultUntil
 

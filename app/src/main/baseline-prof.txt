@@ -1,0 +1,5 @@
+HSPLcz/sperlich/webshare/**;->**(**)**
+Lcz/sperlich/webshare/**;
+HSPLcoil/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLorg/json/**;->**(**)**

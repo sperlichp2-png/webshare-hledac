@@ -778,39 +778,17 @@ class PlayerActivity : ComponentActivity() {
 
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (isFinishing) return
-                // Výpadek sítě: až 3× zkusit znovu od stejného místa.
-                if (error.errorCode in 2000..2999 && retries < 3) {
-                    retries++
-                    flash("Výpadek spojení, zkouším znovu… ($retries/3)")
-                    val pl = player ?: return
-                    val pos = pl.currentPosition
-                    ui.postDelayed({
-                        pl.seekTo(pos)
-                        pl.prepare()
-                        pl.play()
-                    }, 1500L * retries)
-                    return
-                }
-                errorShown = true
-                AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Přehrávání selhalo")
-                    .setMessage(
-                        "${error.errorCodeName}\n\nZkus soubor otevřít tlačítkem „Jiný přehrávač“ v detailu, " +
-                            "třeba ve VLC. Může jít i o vypršený odkaz, pak stačí dát Přehrát znovu."
-                    )
-                    .setPositiveButton("Zavřít") { _, _ -> finish() }
-                    .setCancelable(false)
-                    .show()
+                if (!isFinishing) rescue(error)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     retries = 0
+                    rescuing = false
                     everReady = true
                 }
                 // Stop z oznámení / sluchátek / telefonu: zavřít přehrávač.
-                if (state == Player.STATE_IDLE && everReady && !errorShown && retries == 0 && !isFinishing) {
+                if (state == Player.STATE_IDLE && everReady && !errorShown && !rescuing && player?.playerError == null && retries == 0 && !isFinishing) {
                     savePosition()
                     finish()
                 }
@@ -849,6 +827,123 @@ class PlayerActivity : ComponentActivity() {
         if (!recreated && savedInstanceState == null && saved > 0) {
             Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // ---------------- záchrana při chybě ----------------
+    private var rescuing = false
+    private val failed = HashSet<String>()
+    private var freshIdent = ""
+    private var freshAt = 0L
+
+    private fun nowPlaying() = Item.of(
+        WsFile(
+            ident, intent.getStringExtra(EXTRA_NAME) ?: title, intent.getStringExtra(EXTRA_TYPE) ?: "",
+            intent.getLongExtra(EXTRA_SIZE, 0L), intent.getStringExtra(EXTRA_IMG) ?: "",
+        )
+    )
+
+    /** Chyba přehrávání: nejdřív totéž znovu, pak nový odkaz, nakonec jiná verze ve stejném jazyce – vždy od stejného místa. */
+    private fun rescue(error: PlaybackException) {
+        val p = player ?: return
+        val pos = p.currentPosition
+        // Nový odkaz pro stejný soubor znovu až po deseti minutách, jinak je chyba v souboru.
+        val freshTried = freshIdent == ident && System.currentTimeMillis() - freshAt < 600_000
+        rescuing = true
+        when (Rescue.next(error.errorCode, retries, freshTried)) {
+            Rescue.Step.RETRY -> {
+                retries++
+                flash("Výpadek spojení, zkouším znovu…")
+                ui.postDelayed({
+                    player?.let { it.seekTo(pos); it.prepare(); it.play() }
+                }, 1500L * retries)
+            }
+            Rescue.Step.FRESH -> {
+                freshIdent = ident
+                freshAt = System.currentTimeMillis()
+                if (ident.isEmpty()) return rescueFailed(error, pos)
+                flash("Obnovuji odkaz…")
+                rescueWork(error, pos) { api, _ ->
+                    try { nowPlaying() to api.fileLink(ident, "video_stream") } catch (e: WebshareException) {
+                        if (Rescue.hopeless(e)) null else other(api, false)
+                    }
+                }
+            }
+            Rescue.Step.OTHER -> {
+                flash("Tahle verze nejde přehrát, hledám jinou…")
+                rescueWork(error, pos) { api, _ -> other(api, error.errorCode in 4000..5999) }
+            }
+        }
+    }
+
+    /** Další nejlepší verze i s odkazem. Blokující. U 18+ se nic nehledá. */
+    private fun other(api: WebshareApi, easier: Boolean): Pair<Item, String>? {
+        failed += ident
+        if (adultPlay || isAudio || failed.size > 4) return null
+        val list = Rescue.others({ q, n, o -> api.search(q, "video", "", n, o) }, nowPlaying(), failed, Storage(this).showAdult, easier)
+        for (i in list.take(3)) try { return i to api.fileLink(i.f.ident, "video_stream") } catch (e: WebshareException) { if (Rescue.hopeless(e)) return null; failed += i.f.ident }
+        return null
+    }
+
+    private fun rescueWork(error: PlaybackException, pos: Long, find: suspend (WebshareApi, Long) -> Pair<Item, String>?) {
+        val from = ident
+        lifecycleScope.launch {
+            val store = Storage(this@PlayerActivity)
+            val r = withContext(Dispatchers.IO) {
+                try { find(WebshareApi(store.token, store.deviceUuid), pos) } catch (e: WebshareException) { null }
+            }
+            if (isFinishing || ident != from) return@launch
+            if (r == null) return@launch rescueFailed(error, pos)
+            val (item, link) = r
+            if (item.f.ident != from) {
+                WatchStore.remove(this@PlayerActivity, from)
+                switchTo(item, link, title, pos)
+                flash("Pouštím jinou verzi: " + listOf(item.lang, item.quality).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { item.title })
+            } else {
+                mediaUrl = link
+                player?.let { it.setMediaItem(buildMediaItem(), pos); it.prepare(); it.play() }
+            }
+        }
+    }
+
+    private fun rescueFailed(error: PlaybackException, pos: Long) {
+        errorShown = true
+        savePosition()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Přehrávání selhalo")
+            .setMessage(
+                if (error.errorCode in 2000..2003) "Spojení s Webshare se přerušilo. Zkontroluj internet a zkus to znovu."
+                else "Tenhle soubor nejde přehrát a jinou verzi jsem nenašel. (${error.errorCodeName})"
+            )
+            .setPositiveButton("Zkusit znovu") { _, _ ->
+                errorShown = false
+                retries = 0
+                freshIdent = ""
+                failed.clear()
+                player?.let { it.seekTo(pos); it.prepare(); it.play() }
+            }
+            .setNegativeButton("Zavřít") { _, _ -> finish() }
+            .setCancelable(false)
+            .show()
+    }
+
+    /** Přehrávač převezme jiný soubor (další díl, náhradní verze) od daného místa. */
+    private fun switchTo(item: Item, link: String, newTitle: String, pos: Long) {
+        val p = player ?: return
+        val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
+        setIntent(playerIntent(this, item, link, newTitle, adultPlay).putExtra(EXTRA_TV, wasTv))
+        mediaUrl = link
+        ident = item.f.ident
+        title = newTitle
+        query = title
+        titleView?.text = title
+        retries = 0
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverrides()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        p.setMediaItem(buildMediaItem(), pos)
+        p.prepare()
+        p.play()
     }
 
     // ---------------- automatické pokračování na další díl ----------------
@@ -991,25 +1086,12 @@ class PlayerActivity : ComponentActivity() {
         flash("Načítám další díl…")
         lifecycleScope.launch {
             try {
-                val link = withContext(Dispatchers.IO) { api.fileLink(next.f.ident, "video_stream") }
-                val p = player ?: return@launch
-                val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
-                val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
-                setIntent(playerIntent(this@PlayerActivity, next, link, next.title + ep, adultPlay).putExtra(EXTRA_TV, wasTv))
-                mediaUrl = link
-                ident = next.f.ident
-                title = next.title + ep
-                query = title
-                titleView?.text = title
+                val adult = Storage(this@PlayerActivity).showAdult
+                val (item, link) = withContext(Dispatchers.IO) { Rescue.link(api, next, adult) }
+                val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 extraSubs.clear()
-                retries = 0
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverrides()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .build()
-                p.setMediaItem(buildMediaItem(), positions.getLong(ident, 0L))
-                p.prepare()
-                p.play()
+                failed.clear()
+                switchTo(item, link, item.title + ep, positions.getLong(item.f.ident, 0L))
                 flash(title)
             } catch (e: WebshareException) {
                 flash(e.message ?: "Další díl se nepodařilo načíst")
