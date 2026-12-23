@@ -395,13 +395,13 @@ class PlayerActivity : ComponentActivity() {
         }
         if (NameParser.episode(intent.getStringExtra(EXTRA_NAME) ?: "") != null) {
             pills.add(pill("Další díl") { playNextNow() })
-            fun label() = if (prefs.getBoolean("dalsi_dil", true)) "Auto další ✓" else "Auto další ✗"
+            fun label() = "Další: " + NextMode.get(this).short
             val auto = pill(label()) {}
             auto.setOnClickListener {
-                val on = !prefs.getBoolean("dalsi_dil", true)
-                prefs.edit().putBoolean("dalsi_dil", on).apply()
+                val m = NextMode.get(this).let { NextMode.entries[(it.ordinal + 1) % NextMode.entries.size] }
+                NextMode.set(this, m)
                 auto.text = label()
-                flash(if (on) "Další díl se po skončení pustí sám" else "Po skončení dílu se přehrávání zastaví")
+                flash(m.note)
             }
             pills.add(auto)
         }
@@ -852,7 +852,7 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------------- automatické pokračování na další díl ----------------
     private fun offerNextEpisode() {
-        if (isAudio || inPip || !prefs.getBoolean("dalsi_dil", true)) return
+        if (isAudio || inPip || NextMode.get(this) == NextMode.OFF) return
         val name = intent.getStringExtra(EXTRA_NAME) ?: return
         if (NameParser.episode(name) == null) return
         val endedIdent = ident
@@ -900,11 +900,12 @@ class PlayerActivity : ComponentActivity() {
     private fun showNextDialog(api: WebshareApi, next: Item) {
         cancelNext()
         var left = 10
+        val ask = NextMode.get(this) == NextMode.ASK
         val ep = next.episode?.let { "S%02dE%02d".format(it.first, it.second) } ?: ""
         val count = TextView(this).apply {
             setTextColor(Color.rgb(180, 190, 189))
             textSize = 15f
-            text = "Další díl za $left s"
+            text = if (ask) "Pustit další díl?" else "Další díl za $left s"
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -935,8 +936,8 @@ class PlayerActivity : ComponentActivity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         val d = dialog().setView(box)
-            .setPositiveButton("Přehrát hned") { _, _ -> cancelNext(); playNext(api, next) }
-            .setNegativeButton("Zpět na díly") { _, _ -> cancelNext(); finish() }
+            .setPositiveButton(if (ask) "Ano, pustit" else "Přehrát hned") { _, _ -> cancelNext(); playNext(api, next) }
+            .setNegativeButton(if (ask) "Ne, zpět na díly" else "Zpět na díly") { _, _ -> cancelNext(); finish() }
             .setOnCancelListener { cancelNext() }
             .show()
         d.window?.apply {
@@ -946,6 +947,7 @@ class PlayerActivity : ComponentActivity() {
         }
         nextDialog = d
         d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+        if (ask) return // čeká na potvrzení, samo se nic nepustí
         val tick = object : Runnable {
             override fun run() {
                 left--

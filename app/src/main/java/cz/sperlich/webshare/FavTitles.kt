@@ -95,9 +95,8 @@ object FavTitles {
 fun FavTitleButton(t: FavTitle, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val on = FavTitles.has(ctx, t)
-    val what = if (t.series) "seriál" else "film"
     OutlinedButton(onClick = { FavTitles.toggle(ctx, t) }, modifier = modifier.focusRing(RoundedCornerShape(50))) {
-        Text(if (on) "❤️ V oblíbených" else "🤍 Celý $what do oblíbených", color = MaterialTheme.colorScheme.primary)
+        Text(if (on) "❤️ V oblíbených" else "🤍 Do oblíbených", color = MaterialTheme.colorScheme.primary)
     }
 }
 

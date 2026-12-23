@@ -228,6 +228,12 @@ data class VersionsRequest(
     val titles: List<String> = emptyList(),
     val year: String = "",
     val info: TmdbItem? = null,
+    /** Konkrétní díl, který se má dohledat (série, díl). */
+    val episode: Pair<Int, Int>? = null,
+    /** Rozkoukaný čas – nová verze může začít tam, kde se skončilo. */
+    val resumeAt: Long = 0L,
+    /** Naposledy puštěný soubor. */
+    val last: Watch? = null,
 )
 
 fun versionGroupColor(group: String): Color = GROUP_COLORS[group] ?: Color(0xFF757575)
@@ -240,6 +246,10 @@ private val versionOrder = compareBy<Version>(
     { QUALITY_RANK.indexOf(it.quality).let { r -> if (r < 0) 9 else r } },
     { -it.item.f.size },
 )
+
+/** Naposledy puštěný soubor musí být ve výběru vždy. */
+private fun withLast(list: List<Item>, w: Watch?): List<Item> =
+    if (w == null || list.any { it.f.ident == w.ident }) list else list + Item.of(w.toWsFile())
 
 @Composable
 fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) -> Unit, onClose: () -> Unit) {
@@ -254,12 +264,21 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 
     // 1) Když přicházíme ze žebříčku, nejdřív vyhledat soubory na Webshare.
     LaunchedEffect(req) {
-        if (items == null && req.query != null && req.tmdbId != null && !req.series) {
+        if (items == null && req.episode != null) {
+            try {
+                val found = SeriesFinder.episodeFiles(vm, listOf(req.query ?: req.title) + req.titles, req.episode.first, req.episode.second)
+                items = withLast(found, req.last)
+            } catch (e: WebshareException) {
+                error = e.message
+                items = withLast(emptyList(), req.last)
+            }
+        } else if (items == null && req.query != null && req.tmdbId != null && !req.series) {
             // Film ze žebříčku: hledat český i původní název a nechat jen soubory, které k filmu opravdu patří.
             try {
                 items = withContext(Dispatchers.IO) {
                     SeriesFinder.movieFiles({ q, n, o -> vm.api.search(q, "video", "", n, o) }, listOf(req.query) + req.titles, req.year, deep = true)
                         .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
+                        .let { withLast(it, req.last) }
                 }
             } catch (e: WebshareException) {
                 error = e.message
@@ -309,6 +328,8 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
         }
     }
 
+    var fromTime by remember(req) { mutableStateOf(req.resumeAt > 0) }
+
     fun act(item: Item, tv: Boolean) {
         if (busyIdent != null) return
         scope.launch {
@@ -317,7 +338,8 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                 val link = withContext(Dispatchers.IO) { vm.api.fileLink(item.f.ident, "video_stream") }
                 val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 if (tv) {
-                    val start = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
+                    val start = if (req.resumeAt > 0) (if (fromTime) req.resumeAt else 0L)
+                    else ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(item.f.ident, 0L)
                     val media = CastMedia(
                         link, item.title + ep, item.f.img, Cast.mimeFor(item.f.type, item.isAudio), start, item.isAudio, item.f.ident,
                         name = item.f.name, type = item.f.type, size = item.f.size, adult = NameParser.looksAdult(item.f.name),
@@ -337,7 +359,9 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     }
                 } else {
                     ctx.startActivity(
-                        playerIntent(ctx, item, link, item.title + ep, false)
+                        playerIntent(ctx, item, link, item.title + ep, false).apply {
+                            if (req.resumeAt > 0) putExtra(PlayerActivity.EXTRA_START, if (fromTime) req.resumeAt else 0L)
+                        }
                     )
                     onClose()
                 }
@@ -382,6 +406,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     year = req.year.ifEmpty { info?.year.orEmpty() }, original = req.titles.getOrNull(1) ?: info?.original.orEmpty(), adult = adult,
                 ),
                 onClose = onClose, onPlay = { i, tv -> act(i, tv) }, onDetail = onOpenDetail,
+                resumeAt = req.resumeAt, fromTime = fromTime, onFromTime = { fromTime = it }, lastIdent = req.last?.ident,
             )
         }
     }
@@ -389,7 +414,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 }
 
 @Composable
-fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
+fun VersionRow(v: Version, busy: Boolean, last: Boolean = false, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Row(
@@ -418,6 +443,7 @@ fun VersionRow(v: Version, busy: Boolean, onOpen: () -> Unit, onPlay: () -> Unit
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            if (last) Text("Naposledy puštěno", style = MaterialTheme.typography.labelSmall, color = cs.primary)
             if (v.tvAudio == false && !Cast.onTvApp) {
                 Text("⚠ přes Chromecast bez zvuku (v TV appce hraje)", style = MaterialTheme.typography.labelSmall, color = cs.error)
             }
@@ -442,14 +468,19 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
     var items by remember(req) { mutableStateOf(if (vm.tmdbKey.isBlank()) req.items else null) }
     var error by remember { mutableStateOf<String?>(null) }
     var show by remember(req) { mutableStateOf<SeriesFinder.Show?>(null) }
-    LaunchedEffect(req) {
-        val found = SeriesFinder.load(vm, req.tmdbId, req.query ?: req.title)
-        if (found != null) {
+    var opened by remember(req) { mutableStateOf(false) }
+    var again by remember(req) { mutableIntStateOf(0) }
+    LaunchedEffect(req, again) {
+        opened = false
+        val found = SeriesFinder.open(vm, req.tmdbId, req.query ?: req.title) { show = it }
+        if (found != null && (found.items.isNotEmpty() || req.items.isNullOrEmpty())) {
             show = found
             items = found.items
         } else if (req.items != null) {
+            show = null
             items = req.items
         } else if (req.query != null) {
+            show = null
             try {
                 val files = withContext(Dispatchers.IO) {
                     coroutineScope {
@@ -465,6 +496,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                 items = emptyList()
             }
         }
+        opened = true
     }
     val list = items
     // Těžké výpočty jen jednou pro dané soubory (dřív se opakovaly při každém překreslení).
@@ -492,59 +524,63 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }.orEmpty()
     }
 
-    // Kde pokračovat: rozkoukaný díl, po dokoukaném následující, jinak první neviděný.
-    val showKeys = remember(show, req) { (show?.titles ?: listOf(req.title, req.query ?: req.title)).map { normTitle(it) }.toSet() }
+    val showKeys = remember(show?.id, req) { (show?.titles ?: listOf(req.title, req.query ?: req.title)).map { normTitle(it) }.toSet() }
     val watch = vm.watching.firstOrNull { it.episode != null && normTitle(it.showTitle) in showKeys }
-    val allEps = remember(episodesBySeason) {
-        episodesBySeason.filterKeys { it > 0 }.toSortedMap().flatMap { (sn, t) -> t.second.map { (e, f) -> Triple(sn, e, f) } }
+    // Seznam sérií je z TMDB, takže je vidět celý hned, i když se na Webshare teprve hledá.
+    val seasonList = remember(show?.id, bySeason) {
+        val known = bySeason?.keys.orEmpty()
+        (show?.seasons.orEmpty() + known.filter { it > 0 }).distinct().sorted() + if (0 in known) listOf(0) else emptyList()
     }
-    val target: Triple<Int, Int, List<Item>>? = when {
-        watch != null && !watch.done -> watch.episode!!.let { (s, e) -> Triple(s, e, emptyList()) }
-        watch != null -> watch.episode!!.let { (s, e) -> allEps.firstOrNull { it.first > s || (it.first == s && it.second > e) } }
-        else -> allEps.firstOrNull { !Watched.has(ctx, it.third) } ?: allEps.firstOrNull()
-    }
-    val current = season?.takeIf { bySeason?.containsKey(it) == true }
-        ?: target?.first?.takeIf { bySeason?.containsKey(it) == true } ?: bySeason?.keys?.firstOrNull()
+    // Začátek: rozkoukaná série, jinak první. Když je prázdná, přejde se na první, kde něco je.
+    var auto by remember(req) { mutableStateOf<Int?>(null) }
+    val current = season?.takeIf { it in seasonList } ?: auto?.takeIf { it in seasonList }
+        ?: watch?.episode?.first?.takeIf { it in seasonList } ?: seasonList.firstOrNull()
 
     var epInfo by remember(req) { mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()) }
-    LaunchedEffect(show, current) {
+    var filling by remember(req) { mutableStateOf(false) }
+    LaunchedEffect(show?.id, current, opened) {
         epInfo = emptyMap()
         val sh = show ?: return@LaunchedEffect
         val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
         epInfo = withContext(Dispatchers.IO) {
             try { Tmdb(vm.tmdbKey).episodes(sh.id, sn) } catch (e: TmdbException) { emptyMap() }
         }
-    }
-
-    // Doplní díly, které obecné hledání série minulo.
-    var filling by remember(req) { mutableStateOf(false) }
-    LaunchedEffect(epInfo) {
-        val sh = show ?: return@LaunchedEffect
-        val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
-        if (epInfo.isEmpty()) return@LaunchedEffect
+        if (!opened) return@LaunchedEffect
         filling = true
         try {
-            items = SeriesFinder.fillEpisodes(vm, sh, sn, epInfo.keys.sorted()).items
+            val r = SeriesFinder.loadSeason(vm, sh, sn, epInfo.keys.sorted()) { part ->
+                show = part
+                items = part.items
+            }
+            show = r
+            items = r.items
+            if (season == null) {
+                val eps = r.items.mapNotNull { it.episode }
+                val w = watch?.episode
+                if (watch?.done == true && w != null && w.first == sn && eps.none { it.first == sn && it.second > w.second }) {
+                    seasonList.firstOrNull { it > sn }?.let { auto = it }
+                } else if (watch == null && eps.none { it.first == sn }) eps.minOfOrNull { it.first }?.let { auto = it }
+            }
         } finally {
             filling = false
         }
     }
+    val searching = !opened || filling || (show != null && current != null && current > 0 && current !in show!!.loaded && !show!!.partial)
+    val nowEps = episodesBySeason[current]?.second.orEmpty()
+    // Tlačítko nahoře: rozkoukaný díl, po dokoukaném následující, jinak první neviděný v této sérii.
+    val target: Pair<Int, List<Item>>? = when {
+        watch != null && !watch.done -> watch.episode!!.second to emptyList()
+        watch != null && watch.episode!!.first == current -> nowEps.entries.firstOrNull { it.key > watch.episode!!.second }?.toPair()
+        else -> (nowEps.entries.firstOrNull { !Watched.has(ctx, it.value) } ?: nowEps.entries.firstOrNull())?.toPair()
+    }
+    val resuming = watch != null && !watch.done
 
-    val scope = rememberCoroutineScope()
-    var starting by remember { mutableStateOf(false) }
-    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
     fun goOn() {
         val t = target ?: return
-        if (t.third.isEmpty()) {
-            if (starting || watch == null) return
-            starting = true
-            scope.launch {
-                castMedia = playWatch(ctx, vm, watch, Cast.connected)
-                starting = false
-            }
-        } else onPickEpisode(
+        if (resuming) vm.askResume(watch!!, Cast.connected)
+        else onPickEpisode(
             VersionsRequest(
-                "${req.title} S%02dE%02d".format(t.first, t.second), t.third, null, true,
+                "${req.title} S%02dE%02d".format(current ?: 0, t.first), t.second, null, true,
                 autoPlay = if (Cast.connected) "tv" else "phone",
             )
         )
@@ -558,10 +594,10 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         androidx.compose.material3.Surface(Modifier.fillMaxSize().tvFocusFrame(), color = cs.background) {
             SeriesPage(
                 name = if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else show?.title ?: req.title,
-                show = show, loading = list == null, error = error,
+                show = show, loading = searching, error = error,
                 titleChoices = if (chooseTitle) titleGroups.take(15).map { Triple(it.first, "${it.second.first().title} · ${it.second.size}", it.first == activeKey) } else emptyList(),
                 onTitleChoice = { pickedKey = it; season = null },
-                fav = if (list.isNullOrEmpty()) null else {
+                fav = if (list.isNullOrEmpty() && show == null) null else {
                     val name = if (chooseTitle) titleGroups.first { it.first == activeKey }.second.first().title else show?.title ?: req.title
                     FavTitle(
                         series = true, title = name, query = if (chooseTitle) name else req.query ?: req.title, tmdbId = show?.id ?: req.tmdbId,
@@ -569,17 +605,19 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                         adult = shownItems.orEmpty().any { NameParser.looksAdult(it.f.name) },
                     )
                 },
-                goOnLabel = target?.let { 
-                    val other = if (it.first != current) "${it.first}. série, " else ""
-                    if (watch != null) "Pokračovat ${other}${it.second}. dílem" else "Přehrát ${other}${it.second}. díl"
+                goOnLabel = when {
+                    target == null -> if (searching) "Hledám díly…" else null
+                    resuming && watch!!.episode!!.first != current -> "Pokračovat: ${watch.episode!!.first}. série, ${target.first}. díl"
+                    watch != null && (resuming || watch.episode!!.first == current) -> "Pokračovat ${target.first}. dílem"
+                    else -> "Přehrát ${target.first}. díl"
                 },
-                starting = starting, onGoOn = { goOn() },
-                seasons = episodesBySeason, current = current, onSeason = { season = it }, filling = filling, epInfo = epInfo,
+                starting = target == null, onGoOn = { goOn() },
+                seasonList = seasonList, seasons = episodesBySeason, current = current, onSeason = { season = it }, epInfo = epInfo,
                 watch = watch, onClose = onClose, vm = vm, info = req.info,
+                onRetry = if (show?.partial == true && !searching) ({ SeriesFinder.forget(show!!.id); again++ }) else null,
                 onPack = { onPickEpisode(VersionsRequest("${req.title} – $current. série", it, null, true)) },
                 onEpisode = { ep, files -> onPickEpisode(VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)) },
             )
         }
     }
-    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
 }

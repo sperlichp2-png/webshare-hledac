@@ -24,9 +24,17 @@ object SeriesFinder {
         val backdrop: String = "",
         val rating: Double = 0.0,
         val overview: String = "",
-    )
+        /** Série, které už jsou na Webshare dohledané. */
+        val loaded: Set<Int> = emptySet(),
+        /** Část dotazů selhala – seznam nemusí být úplný. */
+        val partial: Boolean = false,
+    ) {
+        fun plus(more: List<Item>, season: Int? = null, failed: Boolean = false) = Show(
+            id, title, titles, seasons, (items + more).distinctBy { it.f.ident }, poster, backdrop, rating, overview,
+            if (season != null && !failed) loaded + season else loaded, failed,
+        )
+    }
 
-    private val filled = ConcurrentHashMap<String, Long>()
     private val cache = ConcurrentHashMap<Int, Pair<Long, Show>>()
     private val GROUP_PREFIX = Regex("^\\s*[\\[(][^\\])]*[\\])]\\s*")
     private const val TTL = 6 * 3600 * 1000L
@@ -59,48 +67,75 @@ object SeriesFinder {
         }
     }
 
-    /**
-     * Cílené hledání každého dílu („Název S01E09“), stejně jako Kodi při spuštění dílu.
-     * Obecné hledání série vrací jen omezený počet souborů a některé díly v něm chybí.
-     * Vrací seriál doplněný o nově nalezené soubory.
-     */
-    suspend fun fillEpisodes(vm: MainViewModel, show: Show, season: Int, episodes: Collection<Int>): Show {
-        val now = cache[show.id]?.second ?: show
-        val key = "${show.id}|$season"
-        filled[key]?.let { if (System.currentTimeMillis() - it < TTL) return now }
-        // Jen díly, které ještě nemáme – jinak by šlo na Webshare přes sto dotazů při každém otevření série.
-        val have = now.items.mapNotNull { it.episode }.filter { it.first == season }.map { it.second }.toSet()
-        var failed = false
+    private fun usable(vm: MainViewModel, files: List<WsFile>, titles: List<String>) = files.distinctBy { it.ident }
+        .filter { matches(it.name, titles) }.map { Item.of(it) }
+        .filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
+        .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
+
+    /** Dotazy souběžně, každý s jedním opakováním. null = nepovedlo se. */
+    private suspend fun ask(vm: MainViewModel, queries: List<Pair<String, Int>>): List<SearchResult?> {
         val gate = Semaphore(8)
-        val files = coroutineScope {
-            episodes.filter { it !in have }.take(60).flatMap { e ->
-                show.titles.take(2).map { "$it S%02dE%02d".format(season, e) } +
-                    "${show.titles.first()} %dx%02d".format(season, e)
-            }.map { q ->
+        return coroutineScope {
+            queries.map { (q, offset) ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
-                        try {
-                            vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, 0).files
-                        } catch (ex: WebshareException) {
-                            failed = true
-                            emptyList()
+                        var r: SearchResult? = null
+                        for (attempt in 0..1) {
+                            try {
+                                r = vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, offset)
+                                break
+                            } catch (e: WebshareException) {
+                                if (attempt == 0) kotlinx.coroutines.delay(700)
+                            }
                         }
+                        r
                     }
                 }
-            }.awaitAll().flatten()
+            }.awaitAll()
         }
-        if (!failed) filled[key] = System.currentTimeMillis()
-        val latest = cache[show.id]?.second ?: show
-        val known = latest.items.map { it.f.ident }.toHashSet()
-        val added = files.distinctBy { it.ident }
-            .filter { it.ident !in known && matches(it.name, show.titles) && NameParser.episode(it.name)?.first == season }
-            .map { Item.of(it) }
-            .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
-            .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
-        if (added.isEmpty()) return latest
-        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster, latest.backdrop, latest.rating, latest.overview)
-        cache[latest.id]?.let { (ts, _) -> cache[latest.id] = ts to out }
-        return out
+    }
+
+    private fun remember(show: Show): Show {
+        cache[show.id] = (cache[show.id]?.first ?: System.currentTimeMillis()) to show
+        return show
+    }
+
+    /** Dotazy na sérii: „Název S01“ pro oba názvy; samostatně kvůli testu. */
+    fun seasonQueries(titles: List<String>, season: Int) = titles.take(2).map { "$it S%02d".format(season) }
+
+    /**
+     * Načte jednu sérii. Nejdřív „Název S01“ (hned se ukáže přes onPart), pak se cíleně dohledají chybějící díly
+     * („Název S01E09“) – obecné hledání vrací jen omezený počet souborů.
+     */
+    suspend fun loadSeason(vm: MainViewModel, show0: Show, season: Int, episodes: Collection<Int>, onPart: (Show) -> Unit): Show {
+        fun latest() = cache[show0.id]?.second ?: show0
+        if (season in latest().loaded) return latest()
+        val titles = show0.titles
+        val base = seasonQueries(titles, season)
+        val firstRound = ask(vm, base.map { it to 0 } + ("${titles.first()} %dx01".format(season) to 0))
+        val nextPage = base.filterIndexed { i, _ -> (firstRound[i]?.total ?: 0) > 100 }.map { it to 100 }
+        val secondRound = if (nextPage.isEmpty()) emptyList() else ask(vm, nextPage)
+        var failed = (firstRound + secondRound).any { it == null }
+        var found = usable(vm, (firstRound + secondRound).filterNotNull().flatMap { it.files }, titles)
+        fun mine(l: List<Item>) = l.filter { it.episode?.first == season }
+        onPart(remember(latest().plus(found, failed = failed)))
+        val have = mine(latest().items).map { it.episode!!.second }.toSet()
+        // Když k sérii není vůbec nic, nemá smysl ptát se na každý díl zvlášť.
+        val missing = if (have.isEmpty()) emptyList() else episodes.filter { it !in have }.take(60)
+        if (missing.isNotEmpty()) {
+            val r = ask(vm, missing.flatMap { e -> titles.take(2).map { "$it S%02dE%02d".format(season, e) to 0 } + ("${titles.first()} %dx%02d".format(season, e) to 0) })
+            failed = failed || r.any { it == null }
+            found = usable(vm, r.filterNotNull().flatMap { it.files }, titles)
+        }
+        return remember(latest().plus(found, season, failed))
+    }
+
+    /** Všechny verze jednoho dílu. */
+    suspend fun episodeFiles(vm: MainViewModel, titles: List<String>, season: Int, episode: Int): List<Item> {
+        val names = titles.filter { it.isNotBlank() }.distinctBy { normTitle(it) }.take(3)
+        val r = ask(vm, names.flatMap { listOf("$it S%02dE%02d".format(season, episode) to 0, "$it %dx%02d".format(season, episode) to 0) } + ("${names.first()} S%02d".format(season) to 0))
+        if (r.all { it == null }) throw WebshareException("Webshare teď neodpovídá, zkus to znovu.")
+        return usable(vm, r.filterNotNull().flatMap { it.files }, names).filter { it.episode == season to episode }
     }
 
     /**
@@ -129,8 +164,12 @@ object SeriesFinder {
         return out.values.toList()
     }
 
-    /** null = TMDB seriál nezná nebo na Webshare k němu nic není (použije se obyčejné hledání). */
-    suspend fun load(vm: MainViewModel, tmdbId: Int?, name: String): Show? {
+    /**
+     * Otevře seriál. Údaje z TMDB (název, série) předá hned přes onInfo, pak udělá jen obecné hledání názvu.
+     * Jednotlivé série se dohledávají až po otevření – dřív se čekalo na všechny (u Simpsonových přes sto dotazů).
+     * null = TMDB seriál nezná (použije se obyčejné hledání).
+     */
+    suspend fun open(vm: MainViewModel, tmdbId: Int?, name: String, onInfo: (Show) -> Unit): Show? {
         if (vm.tmdbKey.isBlank()) return null
         val tmdb = Tmdb(vm.tmdbKey)
         return try {
@@ -138,46 +177,20 @@ object SeriesFinder {
                 val q = normTitle(name)
                 tmdb.findTv(name).firstOrNull { normTitle(it.title) == q || normTitle(it.original) == q }?.id
             } ?: return null
-            cache[id]?.let { (ts, s) -> if (System.currentTimeMillis() - ts < TTL) return s }
+            cache[id]?.let { (ts, s) -> if (System.currentTimeMillis() - ts < TTL) return s else cache.remove(id) }
             val info = withContext(Dispatchers.IO) { tmdb.tvInfo(id) }
-            val titles = info.titles
-            val queries = titles.take(2)
-            val jobs = ArrayList<Pair<String, Int>>()
-            for (p in 0..2) jobs.add(queries[0] to p * 100)
-            queries.drop(1).forEach { jobs.add(it to 0) }
-            for (n in info.seasons.take(30)) {
-                for (t in queries) {
-                    jobs.add("$t S%02d".format(n) to 0)
-                    jobs.add("$t S%02d".format(n) to 100)
-                }
-            }
-            val gate = Semaphore(8)
-            var failed = false
-            val files = coroutineScope {
-                jobs.map { (q, offset) ->
-                    async(Dispatchers.IO) {
-                        gate.withPermit {
-                            try {
-                                vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, offset).files
-                            } catch (e: WebshareException) {
-                                failed = true
-                                emptyList()
-                            }
-                        }
-                    }
-                }.awaitAll().flatten()
-            }
-            val items = files.distinctBy { it.ident }
-                .filter { matches(it.name, titles) }
-                .map { Item.of(it) }
-                .filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
-                .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
-            if (items.isEmpty()) return null
-            val show = Show(id, info.title, titles, info.seasons, items, info.poster, info.backdrop, info.rating, info.overview)
-            if (!failed) cache[id] = System.currentTimeMillis() to show
-            show
+            val show = Show(id, info.title, info.titles, info.seasons, emptyList(), info.poster, info.backdrop, info.rating, info.overview)
+            onInfo(show)
+            val names = info.titles.take(2)
+            val first = ask(vm, names.map { it to 0 })
+            val more = if ((first.first()?.total ?: 0) > 100) ask(vm, listOf(names[0] to 100, names[0] to 200)) else emptyList()
+            val all = first + more
+            remember(show.plus(usable(vm, all.filterNotNull().flatMap { it.files }, info.titles), failed = all.any { it == null }))
         } catch (e: TmdbException) {
             null
         }
     }
+
+    /** Znovu načíst (tlačítko po výpadku). */
+    fun forget(id: Int) = cache.remove(id)
 }

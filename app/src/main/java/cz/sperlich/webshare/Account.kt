@@ -97,13 +97,12 @@ private fun Page.painter() = when (this) {
     )
 }
 
-private fun autoNext(ctx: Context) = ctx.getSharedPreferences("prehravac", Context.MODE_PRIVATE).getBoolean("dalsi_dil", true)
 private val THEMES = listOf("Podle systému", "Světlý", "Tmavý")
 private fun isAdmin(ctx: Context) = Access.server.isNotEmpty() && (Access.myName == "správce" || Storage(ctx).adminKey.isNotEmpty())
 
 /** Krátký stav pod názvem položky, ať je vidět bez otevírání. */
 private fun summary(p: Page, vm: MainViewModel, ctx: Context, tv: Boolean): String = when (p) {
-    Page.PREHRAVANI -> if (autoNext(ctx)) "Další díl se pouští sám" else "Další díl se nepouští sám"
+    Page.PREHRAVANI -> NextMode.get(ctx).note
     Page.TITULKY -> if (vm.store.osKey.isNotEmpty()) "Velikost, pozadí, OpenSubtitles zapnuté" else "Velikost, pozadí, hledání titulků"
     Page.HISTORIE -> "Hledání: ${vm.history.size}, sledování: ${WatchHistory.list(ctx).size}"
     Page.TELEVIZE -> when {
@@ -295,11 +294,24 @@ private fun ConfirmButton(label: String, question: String, detail: String, onYes
 @Composable
 private fun PlaybackPage() {
     val ctx = LocalContext.current
-    var on by remember { mutableStateOf(autoNext(ctx)) }
-    SettingSwitch("Automaticky pouštět další díl", "Po skončení dílu se za 10 sekund spustí následující. Jde přepnout i přímo v přehrávači.", on) {
-        on = it
-        ctx.getSharedPreferences("prehravac", Context.MODE_PRIVATE).edit().putBoolean("dalsi_dil", it).apply()
+    var mode by remember { mutableStateOf(NextMode.get(ctx)) }
+    Heading("Po skončení dílu")
+    NextMode.entries.forEach { m ->
+        Surface(
+            onClick = { mode = m; NextMode.set(ctx, m) }, shape = RoundedCornerShape(12.dp),
+            color = if (m == mode) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(selected = m == mode, onClick = null)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(m.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(m.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
+    Note("Jde přepnout i přímo v přehrávači tlačítkem „Další“.")
     Note("Zvuk, jas, otáčení a vyplnění obrazu nastavíš přímo při sledování tlačítky dole v přehrávači.")
 }
 

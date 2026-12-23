@@ -83,27 +83,17 @@ fun HomeTab(
 ) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
     val conf = LocalConfiguration.current
     val isTv = remember { isTvDevice(ctx) }
     val wide = conf.screenWidthDp >= 600
     val side = if (wide) 28.dp else 20.dp
-    var busy by remember { mutableStateOf<String?>(null) }
-    var castMedia by remember { mutableStateOf<CastMedia?>(null) }
     var showAll by remember { mutableStateOf(false) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(vm.tmdbKey) { vm.loadHome() }
     LaunchedEffect(vm.watching.toList(), vm.tmdbKey) { vm.watching.take(12).forEach { vm.loadArt(it) } }
 
-    fun play(w: Watch, tv: Boolean) {
-        if (busy != null) return
-        busy = w.key
-        scope.launch {
-            castMedia = playWatch(ctx, vm, w, tv)
-            busy = null
-        }
-    }
+    fun play(w: Watch, tv: Boolean) = vm.askResume(w, tv)
 
     val hero = vm.watching.firstOrNull { it.key == focusedKey } ?: vm.watching.firstOrNull()
     val first = remember { FocusRequester() }
@@ -120,7 +110,7 @@ fun HomeTab(
                     onAccount = if (wide) null else onAccount,
                 ) {
                     AmberButton(
-                        if (hero.done) "Další díl" else "Pokračovat", busy == hero.key,
+                        if (hero.done) "Další díl" else "Pokračovat", false,
                         Modifier.then(if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first),
                     ) { play(hero, Cast.connected) }
                     PlainButton(if (hero.episode != null) "Díly" else "Verze") {
@@ -149,7 +139,7 @@ fun HomeTab(
                 items(vm.watching.take(15), key = { it.key }) { w ->
                     WideCard(
                         image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = vm.art[w.key]?.title.orEmpty().ifEmpty { w.showTitle }, sub = watchLine(w),
-                        progress = if (w.done) null else w.progress, busy = busy == w.key, width = if (wide) 220.dp else 168.dp,
+                        progress = if (w.done) null else w.progress, busy = false, width = if (wide) 220.dp else 168.dp,
                         onFocus = { focusedKey = w.key },
                     ) { play(w, Cast.connected) }
                 }
@@ -190,7 +180,6 @@ fun HomeTab(
         }
     }
     if (showAll) ContinueSheet(vm, onOpen) { showAll = false }
-    castMedia?.let { m -> CastPicker(m) { castMedia = null } }
 }
 
 @Composable

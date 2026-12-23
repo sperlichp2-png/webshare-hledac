@@ -114,8 +114,8 @@ class NahledTest {
     @Composable
     private fun Serial() = SeriesPage(
         "Noční vlak", null, false, null, emptyList(), {}, FavTitle(true, "Noční vlak", "Noční vlak"), "Pokračovat 4. dílem", false, {},
-        mapOf(1 to Triple(emptyList(), TreeMap(eps.take(3).associate { it.episode!!.second to listOf(it) }), 3), 2 to Triple(emptyList(), TreeMap(eps.associate { it.episode!!.second to listOf(it) }), 8)),
-        2, {}, filling = false, epInfo = mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), watch = vm().watching.first(), onClose = {}, onPack = {}, onEpisode = { _, _ -> },
+        listOf(1, 2), mapOf(1 to Triple(emptyList(), TreeMap(eps.take(3).associate { it.episode!!.second to listOf(it) }), 3), 2 to Triple(emptyList(), TreeMap(eps.associate { it.episode!!.second to listOf(it) }), 8)),
+        2, {}, epInfo = mapOf(1 to ("Odjezd" to ""), 4 to ("Zastávka na znamení" to "")), watch = vm().watching.first(), onClose = {}, onPack = {}, onEpisode = { _, _ -> },
     )
 
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
@@ -149,6 +149,46 @@ class NahledTest {
         assertEquals(1, WatchHistory.read(app).size)
         val d = java.time.LocalDate.of(2026, 12, 23)
         assertEquals(listOf("Dnes", "Včera", "Neděle 20. 12."), listOf(0L, 1L, 3L).map { dayLabel(d.minusDays(it), d) })
+    }
+
+    /** Dlouhý seriál: 38 sérií, některé díly chybí. */
+    @Composable
+    private fun Dlouhy() {
+        val e = listOf(1, 3, 4).associateWith { n -> listOf(Item.of(file("d$n", "Dlouhy.S03E0$n.CZ.mkv"))) }
+        val show = SeriesFinder.Show(1, "Dlouhý seriál", listOf("Dlouhý seriál"), (1..38).toList(), emptyList(), rating = 8.0, overview = "Popis seriálu, který má hodně sérií.", loaded = setOf(1, 2, 3))
+        SeriesPage(
+            "Dlouhý seriál", show, false, null, emptyList(), {}, FavTitle(true, "Dlouhý seriál", "x"), "Přehrát 1. díl", false, {},
+            (1..38).toList(), mapOf(3 to Triple(emptyList(), TreeMap(e), 3)), 3, {}, vm = vm(),
+            epInfo = mapOf(1 to ("1. epizoda" to ""), 2 to ("2. epizoda" to ""), 3 to ("Vlastní název" to "")), watch = null, onClose = {}, onPack = {}, onEpisode = { _, _ -> },
+        )
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun dlouhySerialTv() = tvShot("f-dlouhy-tv", emptyList()) { Dlouhy() }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun dlouhySerialTelefon() = shot("g-dlouhy-telefon") { Dlouhy() }
+
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun dotazPokracovat() {
+        val v = vm()
+        rule.setContent { AppTheme(2, false) { ResumeDialog(v) {} } }
+        fun texts() = rule.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes()
+            .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
+        rule.runOnUiThread { v.askResume(v.watching[0], false) }
+        rule.waitForIdle()
+        assertEquals(listOf("Pokračovat od 23:20", "Od začátku", "Vybrat jinou kvalitu", "Zavřít"), texts())
+        rule.runOnUiThread { v.askResume(v.watching[2], false) }
+        rule.waitForIdle()
+        assertEquals(listOf("Pustit další díl", "Znovu tento díl", "Vybrat kvalitu dalšího dílu", "Zavřít"), texts())
+        val r = versionsFor(v, v.watching[0], false)
+        assertEquals(2 to 4, r.episode)
+        assertEquals(1_400_000L, r.resumeAt)
+        assertEquals(1 to 8, versionsFor(v, v.watching[2], true).episode)
+    }
+
+    @Test fun nazvyDiluARezim() {
+        assertEquals(listOf("1. díl", "2. díl", "3. Odjezd", "4. díl"), listOf(episodeName(1, "1. epizoda"), episodeName(2, "Díl 2"), episodeName(3, "Odjezd"), episodeName(4, "")))
+        val p = app.getSharedPreferences("prehravac", Context.MODE_PRIVATE)
+        p.edit().clear().putBoolean("dalsi_dil", false).commit()
+        assertEquals(NextMode.OFF, NextMode.get(app))
+        NextMode.set(app, NextMode.ASK)
+        assertEquals(NextMode.ASK, NextMode.get(app))
     }
 
     @Composable

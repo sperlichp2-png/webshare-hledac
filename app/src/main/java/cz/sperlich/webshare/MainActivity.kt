@@ -456,6 +456,7 @@ fun App(vm: MainViewModel) {
             }
         }
     }
+    ResumeDialog(vm) { versions = it }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
     LaunchedEffect(vm.openShow) { vm.openShow?.let { seriesReq = it; vm.openShow = null } }
