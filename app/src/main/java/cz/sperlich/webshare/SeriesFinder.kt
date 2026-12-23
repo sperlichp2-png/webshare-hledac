@@ -23,6 +23,7 @@ object SeriesFinder {
         val poster: String = "",
     )
 
+    private val filled = ConcurrentHashMap<String, Long>()
     private val cache = ConcurrentHashMap<Int, Pair<Long, Show>>()
     private val GROUP_PREFIX = Regex("^\\s*[\\[(][^\\])]*[\\])]\\s*")
     private const val TTL = 6 * 3600 * 1000L
@@ -61,9 +62,15 @@ object SeriesFinder {
      * Vrací seriál doplněný o nově nalezené soubory.
      */
     suspend fun fillEpisodes(vm: MainViewModel, show: Show, season: Int, episodes: Collection<Int>): Show {
+        val now = cache[show.id]?.second ?: show
+        val key = "${show.id}|$season"
+        filled[key]?.let { if (System.currentTimeMillis() - it < TTL) return now }
+        // Jen díly, které ještě nemáme – jinak by šlo na Webshare přes sto dotazů při každém otevření série.
+        val have = now.items.mapNotNull { it.episode }.filter { it.first == season }.map { it.second }.toSet()
+        var failed = false
         val gate = Semaphore(8)
         val files = coroutineScope {
-            episodes.take(40).flatMap { e ->
+            episodes.filter { it !in have }.take(60).flatMap { e ->
                 show.titles.take(2).map { "$it S%02dE%02d".format(season, e) } +
                     "${show.titles.first()} %dx%02d".format(season, e)
             }.map { q ->
@@ -72,12 +79,14 @@ object SeriesFinder {
                         try {
                             vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, 0).files
                         } catch (ex: WebshareException) {
+                            failed = true
                             emptyList()
                         }
                     }
                 }
             }.awaitAll().flatten()
         }
+        if (!failed) filled[key] = System.currentTimeMillis()
         val latest = cache[show.id]?.second ?: show
         val known = latest.items.map { it.f.ident }.toHashSet()
         val added = files.distinctBy { it.ident }

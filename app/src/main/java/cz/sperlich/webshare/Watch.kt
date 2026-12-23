@@ -154,6 +154,7 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
                 if (tv) {
                     val media = CastMedia(
                         link, w.title, w.img, Cast.mimeFor(w.type, item.isAudio), w.pos, item.isAudio, w.ident,
+                        name = w.name, type = w.type, size = w.size,
                     )
                     if (!Cast.playOnConnected(media)) {
                         val host = TvDiscovery.savedHost(ctx)

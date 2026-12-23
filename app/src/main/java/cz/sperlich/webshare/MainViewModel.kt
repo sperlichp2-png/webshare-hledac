@@ -41,6 +41,8 @@ enum class Sort(val label: String, val api: String) {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val PAGE = 100
+        /** Dostupnost se nepodařilo ověřit (výpadek) – film se neschovává. */
+        const val AVAIL_UNKNOWN = -2
     }
 
     val store = Storage(app)
@@ -81,6 +83,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- navigace a vzhled ----------
     var tab by mutableIntStateOf(0)
     var focusSearch by mutableStateOf(false)
+    // Otevřená okna drží ViewModel, ať se po návratu z přehrávače nezavřou ani při znovuvytvoření obrazovky.
+    var detail by mutableStateOf<Item?>(null)
+    var chartDetail by mutableStateOf<TmdbItem?>(null)
+    var versionsReq by mutableStateOf<VersionsRequest?>(null)
+    var seriesReq by mutableStateOf<SeriesRequest?>(null)
     var voiceRequest by mutableIntStateOf(0)
     var voicePlay by mutableStateOf<String?>(null)
     var themeMode by mutableIntStateOf(store.themeMode)
@@ -385,7 +392,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var chartMinRating by mutableIntStateOf(0)
 
     fun chartVisible(): List<TmdbItem> {
-        var l = if (onlyAvailable) chartItems.filter { (chartAvail[it.type + it.id] ?: -1) > 0 } else chartItems.toList()
+        var l = if (onlyAvailable) chartItems.filter { t -> (chartAvail[t.type + t.id] ?: -1).let { it > 0 || it == AVAIL_UNKNOWN } } else chartItems.toList()
         if (chartMinRating > 0) l = l.filter { it.rating >= chartMinRating }
         return when (chartSort) {
             "rating" -> l.sortedWith(compareByDescending<TmdbItem> { it.rating }.thenByDescending { it.votes })
@@ -395,7 +402,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) < 0 }
+    fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) == -1 }
 
     private fun countOnWebshare(t: TmdbItem): Int {
         fun count(title: String): Int {
@@ -422,10 +429,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             availJobs += viewModelScope.launch {
                 availSem.acquire()
                 try {
-                    val n = try {
-                        withContext(Dispatchers.IO) { countOnWebshare(t) }
-                    } catch (e: Exception) {
-                        0
+                    var n = AVAIL_UNKNOWN
+                    for (attempt in 0..1) {
+                        try {
+                            n = withContext(Dispatchers.IO) { countOnWebshare(t) }
+                            break
+                        } catch (e: CancellationException) {
+                            throw e // přepnutý žebříček: nic nezapisovat (dřív film zůstal označený „není“)
+                        } catch (e: Exception) {
+                            if (attempt == 0) kotlinx.coroutines.delay(1500)
+                        }
                     }
                     chartAvail[key] = n
                 } finally {

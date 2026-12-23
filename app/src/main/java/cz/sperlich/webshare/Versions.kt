@@ -541,7 +541,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
     val bySeason = remember(shownItems) {
         shownItems?.groupBy { seasonOf(it) ?: 0 }?.toSortedMap(compareBy { if (it == 0) 999 else it })
     }
-    var season by remember(req) { mutableStateOf<Int?>(null) }
+    var season by androidx.compose.runtime.saveable.rememberSaveable(req.title, req.tmdbId) { mutableStateOf<Int?>(null) }
     val current = season?.takeIf { bySeason?.containsKey(it) == true } ?: bySeason?.keys?.firstOrNull()
     val episodesBySeason = remember(bySeason) {
         bySeason?.mapValues { (_, files) ->

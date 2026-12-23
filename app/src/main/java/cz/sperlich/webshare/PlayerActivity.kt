@@ -199,12 +199,12 @@ class PlayerActivity : ComponentActivity() {
                     return
                 }
                 when {
-                    topBar.visibility == View.VISIBLE -> {
+                    topBar.visibility == View.VISIBLE || playerView.isControllerFullyVisible -> {
                         topSuppressed = true
                         topBar.visibility = View.GONE
                         hideSliders.run()
+                        playerView.hideController()
                     }
-                    playerView.isControllerFullyVisible -> playerView.hideController()
                     System.currentTimeMillis() - lastBack < 2500 -> finish()
                     else -> {
                         lastBack = System.currentTimeMillis()
@@ -944,8 +944,11 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         when (cmd) {
             "toggle" -> {
-                if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-                p.playWhenReady = !p.playWhenReady
+                if (p.playbackState == Player.STATE_ENDED) {
+                    cancelNext()
+                    p.seekTo(0)
+                    p.playWhenReady = true
+                } else p.playWhenReady = !p.playWhenReady
             }
             "seek" -> seekBy(j.optLong("value").coerceAtLeast(0L) - p.currentPosition)
             "seekby" -> seekBy(j.optLong("value"))

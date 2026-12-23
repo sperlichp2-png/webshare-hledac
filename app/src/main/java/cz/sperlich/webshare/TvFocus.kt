@@ -81,6 +81,7 @@ private fun tvTyping(): TvTyping {
     val isTv = remember { isTvDevice(ctx) }
     val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
     LaunchedEffect(editing) {
         if (editing) {
             delay(150)
@@ -89,11 +90,15 @@ private fun tvTyping(): TvTyping {
     }
     if (!isTv) return TvTyping(false, Modifier)
     val modifier = Modifier
-        .onFocusChanged { if (!it.hasFocus) editing = false }
+        .onFocusChanged {
+            // isFocused = pole samotné; tlačítka uvnitř (mikrofon, křížek) mají jen hasFocus.
+            fieldFocused = it.isFocused
+            if (!it.isFocused) editing = false
+        }
         .onPreviewKeyEvent { e ->
             val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
             when {
-                !ok -> false
+                !ok || !fieldFocused -> false
                 !editing -> {
                     if (e.type == KeyEventType.KeyUp) editing = true
                     true

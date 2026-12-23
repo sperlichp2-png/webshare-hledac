@@ -298,10 +298,11 @@ fun App(vm: MainViewModel) {
         return
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    var detail by remember { mutableStateOf<Item?>(null) }
-    var chartDetail by remember { mutableStateOf<TmdbItem?>(null) }
-    var versions by remember { mutableStateOf<VersionsRequest?>(null) }
-    var seriesReq by remember { mutableStateOf<SeriesRequest?>(null) }
+    var detail by vm::detail
+    var chartDetail by vm::chartDetail
+    var versions by vm::versionsReq
+    var seriesReq by vm::seriesReq
+    val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ctx = LocalContext.current
     fun handleVoice(text: String) {
         when (val cmd = Voice.parse(text)) {
@@ -361,7 +362,8 @@ fun App(vm: MainViewModel) {
     BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
 
     val content: @Composable () -> Unit = {
-        when (vm.tab) {
+        // Každá záložka si pamatuje posunutí a stav i po přepnutí jinam.
+        tabStates.SaveableStateProvider(vm.tab) { when (vm.tab) {
             0 -> SearchScreen(vm, onVoice = phoneVoice, onVoiceTv = if (isTv) null else tvVoice, onOpen = { detail = it }) { g ->
                 if (g.isSeries) seriesReq = SeriesRequest(g.title, g.items, null)
                 else versions = VersionsRequest(
@@ -380,7 +382,7 @@ fun App(vm: MainViewModel) {
             }) { detail = it }
             3 -> MyFilesScreen(vm) { detail = it }
             else -> AccountScreen(vm)
-        }
+        } }
     }
 
     if (wide) {
@@ -438,7 +440,7 @@ fun App(vm: MainViewModel) {
             if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query, r.tmdbId) else versions = r
         }) { chartDetail = null }
     }
-    vm.openShow?.let { seriesReq = it; vm.openShow = null }
+    LaunchedEffect(vm.openShow) { vm.openShow?.let { seriesReq = it; vm.openShow = null } }
     seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
     detail?.let { DetailSheet(vm, it, onPlayed = { versions = null; detail = null }) { detail = null } }
@@ -945,7 +947,7 @@ fun NewFolderDialog(vm: MainViewModel, onDone: (String?) -> Unit) {
 fun FavoriteButton(vm: MainViewModel, f: WsFile) {
     val current = vm.favoriteFolder(f.ident)
     var newFolder by remember { mutableStateOf(false) }
-    val adult = vm.cat == Cat.EROTIKA || NameParser.looksAdult(f.name)
+    val adult = vm.cat == Cat.EROTIKA || item.f.adult || NameParser.looksAdult(f.name)
     Box(Modifier.fillMaxWidth()) {
         DropChip(
             if (current == null) "🤍  Do oblíbených" else "❤️  V oblíbených" + if (current.isNotEmpty()) " · 📁 $current" else "",
@@ -1270,7 +1272,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
                     "play" -> {
                         val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                         ctx.startActivity(
-                            playerIntent(ctx, item, link, item.title + ep, vm.cat == Cat.EROTIKA)
+                            playerIntent(ctx, item, link, item.title + ep, vm.cat == Cat.EROTIKA || item.f.adult)
                         )
                         onPlayed()
                     }
