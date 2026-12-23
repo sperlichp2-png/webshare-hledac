@@ -56,6 +56,29 @@ class NahledTest {
         rule.runOnIdle { save(name, draw(rule.activity.window.decorView)) }
     }
 
+    /** Jako na televizi: ovladač (bez dotyku), po stisku šipky musí být vidět rámeček. */
+    private fun tvShot(name: String, keys: List<Int>, content: @Composable () -> Unit) {
+        tv()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.setContent { AppTheme(2, false) { Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) { content() } } }
+        rule.waitForIdle()
+        keys.forEach { k ->
+            rule.runOnUiThread {
+                val d = rule.activity.window.decorView
+                d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+                d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            }
+            rule.waitForIdle()
+        }
+        var amber = 0
+        rule.runOnIdle {
+            val b = draw(rule.activity.window.decorView)
+            save(name, b)
+            for (x in 0 until b.width step 2) for (y in 0 until b.height step 2) if (b.getPixel(x, y) == 0xFFFFC24B.toInt()) amber++
+        }
+        println("jantarových bodů $name: $amber")
+    }
+
     private fun tv() = org.robolectric.Shadows.shadowOf(app.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager)
         .setCurrentModeType(android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
 
@@ -86,9 +109,9 @@ class NahledTest {
     )
 
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun domuTelefon() { val v = vm(); shot("1-domu-telefon") { Home(v) } }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { tv(); val v = vm(); shot("2-domu-tv") { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun domuTv() { val v = vm(); tvShot("2-domu-tv", listOf(20, 22)) { Home(v) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun serialTelefon() = shot("3-serial-telefon") { Serial() }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() { tv(); shot("4-serial-tv") { Serial() } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun serialTv() = tvShot("4-serial-tv", listOf(22, 20)) { Serial() }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hledani() { val v = vm(); shot("5-hledat") { SearchScreen(v, {}, {}, {}, {}) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucet() { val v = vm(); shot("6-ucet") { AccountScreen(v) } }
 
