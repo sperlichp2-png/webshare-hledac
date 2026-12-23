@@ -73,9 +73,21 @@ data class Watch(
     val pos: Long,
     val dur: Long,
     val time: Long,
+    /** Díl je dokoukaný – karta seriálu nabídne další díl. */
+    val done: Boolean = false,
 ) {
+    private val cleanName get() = name.replace(PREFIX, "")
+    val episode: Pair<Int, Int>? get() = NameParser.episode(name)
+    val showTitle: String get() = NameParser.cleanTitle(cleanName).ifEmpty { title }
+    /** Jeden záznam na seriál, u filmu na soubor. */
+    val key: String get() = if (episode != null) "s:" + normTitle(showTitle) else "f:$ident"
+
     fun toWsFile() = WsFile(ident = ident, name = name, type = type, size = size, img = img)
     val progress: Float get() = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+
+    companion object {
+        private val PREFIX = Regex("^\\s*[\\[(][^\\])]*[\\])]\\s*")
+    }
 }
 
 /** Za rozkoukané se počítá od ~30 s a končí těsně před koncem (u krátkých videí jen pár sekund, u filmů max. 2 min). */
@@ -98,28 +110,80 @@ object WatchStore {
             JSONArray()
         }
         return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            Watch(
-                o.optString("ident"), o.optString("name"), o.optString("title"), o.optString("img"),
-                o.optString("type"), o.optLong("size"), o.optLong("pos"), o.optLong("dur"), o.optLong("t"),
-            )
-        }.filter { it.ident.isNotEmpty() }.sortedByDescending { it.time }
+            of(arr.getJSONObject(i))
+        }.filter { it.ident.isNotEmpty() }.sortedByDescending { it.time }.distinctBy { it.key }
     }
 
-    private fun save(ctx: Context, list: List<Watch>) {
+    fun of(o: JSONObject) = Watch(
+        o.optString("ident"), o.optString("name"), o.optString("title"), o.optString("img"), o.optString("type"),
+        o.optLong("size"), o.optLong("pos"), o.optLong("dur"), o.optLong("t"), o.optBoolean("done"),
+    )
+
+    fun json(w: Watch): JSONObject = JSONObject().put("ident", w.ident).put("name", w.name).put("title", w.title).put("img", w.img)
+        .put("type", w.type).put("size", w.size).put("pos", w.pos).put("dur", w.dur).put("t", w.time).put("done", w.done)
+
+    fun save(ctx: Context, list: List<Watch>) {
         val arr = JSONArray()
         list.take(40).forEach { w ->
-            arr.put(
-                JSONObject().put("ident", w.ident).put("name", w.name).put("title", w.title).put("img", w.img)
-                    .put("type", w.type).put("size", w.size).put("pos", w.pos).put("dur", w.dur).put("t", w.time)
-            )
+            arr.put(json(w))
         }
         prefs(ctx).edit().putString(KEY, arr.toString()).apply()
     }
 
-    fun upsert(ctx: Context, w: Watch) = save(ctx, listOf(w) + list(ctx).filter { it.ident != w.ident })
+    fun upsert(ctx: Context, w: Watch) = save(ctx, listOf(w) + list(ctx).filter { it.key != w.key })
     fun remove(ctx: Context, ident: String) = save(ctx, list(ctx).filter { it.ident != ident })
+    fun removeKey(ctx: Context, key: String) = save(ctx, list(ctx).filter { it.key != key })
+
+    /** Dokoukáno: film zmizí, u seriálu zůstane karta s nabídkou dalšího dílu. */
+    fun finish(ctx: Context, w: Watch) {
+        if (w.episode != null) upsert(ctx, w.copy(pos = 0L, done = true, time = System.currentTimeMillis())) else remove(ctx, w.ident)
+    }
+
     fun clear(ctx: Context) = prefs(ctx).edit().remove(KEY).apply()
+}
+
+/** true = díl nebo film je dokoukaný (ne jen sotva puštěný). */
+fun watchFinished(pos: Long, dur: Long) = dur > 0 && pos > dur / 2 && !watchUnfinished(pos, dur)
+
+/**
+ * Pustí rozkoukaný titul (nebo další díl, když je poslední dokoukaný).
+ * Vrací médium, když se má teprve vybrat televize.
+ */
+suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): CastMedia? {
+    var w = w0
+    try {
+        if (w.done) {
+            val next = withContext(Dispatchers.IO) { NextEpisode.find(vm.api, w0.name, vm.showAdult) }
+            if (next == null) {
+                Toast.makeText(ctx, "Další díl jsem na Webshare nenašel.", Toast.LENGTH_LONG).show()
+                return null
+            }
+            val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+            val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).getLong(next.f.ident, 0L)
+            w = Watch(next.f.ident, next.f.name, next.title + ep, next.f.img, next.f.type, next.f.size, pos, 0L, 0L)
+        }
+        val item = Item.of(w.toWsFile())
+        val link = withContext(Dispatchers.IO) { vm.api.fileLink(w.ident, "video_stream") }
+        if (!tv) {
+            ctx.startActivity(playerIntent(ctx, item, link, w.title))
+            return null
+        }
+        val media = CastMedia(
+            link, w.title, w.img, Cast.mimeFor(w.type, item.isAudio), w.pos, item.isAudio, w.ident,
+            name = w.name, type = w.type, size = w.size,
+        )
+        if (Cast.playOnConnected(media)) return null
+        val host = TvDiscovery.savedHost(ctx)
+        val name = if (host.isNotEmpty()) withContext(Dispatchers.IO) { TvDiscovery.probe(host) } else null
+        if (name != null) {
+            Cast.playOnTvApp(TvTarget(TvDiscovery.savedName(ctx).ifEmpty { name }, host, TvReceiverService.PORT), media)
+            return null
+        }
+        return media
+    } catch (e: WebshareException) {
+        Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
+        return null
+    }
 }
 
 /** Intent pro přehrávač se vším, co je potřeba pro „Pokračovat v přehrávání“. */
@@ -149,27 +213,8 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
         if (busy) return
         busy = true
         scope.launch {
-            try {
-                val link = withContext(Dispatchers.IO) { vm.api.fileLink(w.ident, "video_stream") }
-                if (tv) {
-                    val media = CastMedia(
-                        link, w.title, w.img, Cast.mimeFor(w.type, item.isAudio), w.pos, item.isAudio, w.ident,
-                        name = w.name, type = w.type, size = w.size,
-                    )
-                    if (!Cast.playOnConnected(media)) {
-                        val host = TvDiscovery.savedHost(ctx)
-                        val name = if (host.isNotEmpty()) withContext(Dispatchers.IO) { TvDiscovery.probe(host) } else null
-                        if (name != null) Cast.playOnTvApp(TvTarget(TvDiscovery.savedName(ctx).ifEmpty { name }, host, TvReceiverService.PORT), media)
-                        else castMedia = media
-                    }
-                } else {
-                    ctx.startActivity(playerIntent(ctx, item, link, w.title))
-                }
-            } catch (e: WebshareException) {
-                Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show()
-            } finally {
-                busy = false
-            }
+            castMedia = playWatch(ctx, vm, w, tv)
+            busy = false
         }
     }
 
@@ -188,7 +233,8 @@ fun ContinueCard(vm: MainViewModel, w: Watch, onOpen: (Item) -> Unit, onRemove: 
                 LinearProgressIndicator(progress = { w.progress }, modifier = Modifier.fillMaxWidth().height(5.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (w.dur > 0) "Zbývá ${hms((w.dur - w.pos).coerceAtLeast(0) / 1000)} · viděno ${hms(w.pos / 1000)}"
+                    if (w.done) "Viděno, pokračuj dalším dílem"
+                    else if (w.dur > 0) "Zbývá ${hms((w.dur - w.pos).coerceAtLeast(0) / 1000)} · viděno ${hms(w.pos / 1000)}"
                     else "Viděno ${hms(w.pos / 1000)}",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
@@ -227,147 +273,15 @@ fun ContinueSheet(vm: MainViewModel, onOpen: (Item) -> Unit, onClose: () -> Unit
             }
             val maxH = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
             LazyColumn(Modifier.heightIn(max = maxH), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(vm.watching, key = { it.ident }) { w ->
+                items(vm.watching, key = { it.key }) { w ->
                     ContinueCard(
                         vm, w,
                         onOpen = { onClose(); onOpen(it) },
-                        onRemove = if (edit) ({ WatchStore.remove(ctx, w.ident); vm.reloadWatching() }) else null,
+                        onRemove = if (edit) ({ WatchStore.removeKey(ctx, w.key); vm.reloadWatching() }) else null,
                     )
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
-}
-
-// ======================= historie hledání =======================
-@Composable
-fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
-    var edit by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    val cs = MaterialTheme.colorScheme
-    ModalBottomSheet(
-        modifier = Modifier.tvFocusFrame(),
-        onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = cs.surfaceContainerLow,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🕘 Historie hledání", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (vm.history.isNotEmpty()) TextButton(onClick = { edit = !edit }) { Text(if (edit) "Hotovo" else "Upravit") }
-            }
-            if (vm.history.isEmpty()) {
-                EmptyState("🕘", "Zatím nic", "Tady se objeví tvoje hledání.")
-            } else {
-                val maxH = (LocalConfiguration.current.screenHeightDp * 0.75f).dp
-                LazyColumn(Modifier.heightIn(max = maxH)) {
-                    items(vm.history, key = { it }) { h ->
-                        ListItem(
-                            headlineContent = { Text(h) },
-                            leadingContent = { Icon(Icons.Filled.Search, null) },
-                            trailingContent = {
-                                if (edit) IconButton(onClick = { vm.removeHistory(h) }) { Icon(Icons.Filled.Close, "Odebrat", tint = cs.error) }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = cs.surfaceContainerLow),
-                            modifier = Modifier.focusRing(RoundedCornerShape(12.dp)).clickable(enabled = !edit) {
-                                onClose()
-                                vm.search(h)
-                            },
-                        )
-                    }
-                    if (edit) item {
-                        TextButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Smazat celou historii", color = cs.error)
-                        }
-                    }
-                    item { Spacer(Modifier.height(24.dp)) }
-                }
-            }
-        }
-    }
-    if (confirm) {
-        AlertDialog(
-            modifier = Modifier.tvFocusFrame(),
-            onDismissRequest = { confirm = false },
-            title = { Text("Smazat celou historii?") },
-            text = { Text("Všechna uložená hledání se odstraní.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.clearHistory()
-                    confirm = false
-                    edit = false
-                }) { Text("Smazat", color = cs.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Zrušit") } },
-        )
-    }
-}
-
-// ======================= hlavní stránka (před hledáním) =======================
-@Composable
-fun MenuTile(emoji: String, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = cs.secondaryContainer,
-        contentColor = cs.onSecondaryContainer,
-        modifier = modifier.height(84.dp).focusRing(RoundedCornerShape(18.dp)),
-    ) {
-        Column(
-            Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(emoji, fontSize = 24.sp)
-            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-fun HomeScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
-    var showHistory by remember { mutableStateOf(false) }
-    var showContinue by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MenuTile("🕘", "Historie", "${vm.history.size} hledání", Modifier.weight(1f)) { showHistory = true }
-            MenuTile("🏆", "Žebříčky", "filmy a seriály", Modifier.weight(1f)) { vm.tab = 1 }
-            MenuTile("❤️", "Oblíbené", "${vm.favorites.count { !vm.isAdultFavorite(it) }} položek", Modifier.weight(1f)) { vm.tab = 2 }
-        }
-        if (vm.watching.isNotEmpty()) {
-            val series = vm.watching.filter { NameParser.episode(it.name) != null || NameParser.seasonPack(it.name) }
-            val movies = vm.watching.filter { it !in series }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Pokračovat ve sledování", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { showContinue = true }) {
-                    Text(if (vm.watching.size > 6) "Vše (${vm.watching.size})" else "Upravit")
-                }
-            }
-            if (movies.isNotEmpty()) {
-                SectionTitle("🎬 Filmy")
-                movies.take(3).forEach { w -> ContinueCard(vm, w, onOpen) }
-            }
-            if (series.isNotEmpty()) {
-                SectionTitle("📺 Seriály")
-                series.take(3).forEach { w -> ContinueCard(vm, w, onOpen) }
-            }
-        } else {
-            Spacer(Modifier.height(8.dp))
-            EmptyState(
-                "🔎", "Co si pustíme?",
-                "Napiš název nebo klepni na 🎤. Rozkoukané filmy se tu pak objeví v sekci Pokračovat v přehrávání.",
-            )
-        }
-    }
-    if (showHistory) HistorySheet(vm) { showHistory = false }
-    if (showContinue) ContinueSheet(vm, onOpen) { showContinue = false }
 }

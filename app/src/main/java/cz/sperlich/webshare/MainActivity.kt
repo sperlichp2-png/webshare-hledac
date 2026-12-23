@@ -70,7 +70,8 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -182,11 +183,14 @@ class MainActivity : ComponentActivity() {
         if (isTvDevice(this)) return
         pollJob?.cancel()
         pollJob = lifecycleScope.launch {
+            var round = 0
             while (true) {
                 val t = Cast.currentTv ?: TvDiscovery.savedHost(this@MainActivity).takeIf { it.isNotEmpty() }?.let {
                     TvTarget(TvDiscovery.savedName(this@MainActivity), it, TvReceiverService.PORT)
                 } ?: TvDiscovery.targets.firstOrNull()
                 if (t != null) {
+                    // Hned po otevření a pak každou minutu: společné viděné, oblíbené a rozkoukané.
+                    if (round++ % 40 == 0) Sync.withTv(this@MainActivity, t)
                     val r = TvLink.get(t, "/voicewait")
                     if (r?.optBoolean("pending") == true) {
                         voiceTv = t
@@ -227,6 +231,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        App.ctx = applicationContext
         Access.quickStart(this)
         lifecycleScope.launch {
             Access.check(this@MainActivity)
@@ -251,6 +256,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.recheckAdult()
         vm.reloadWatching()
         startTvVoicePolling()
     }
@@ -277,15 +283,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Tab(val label: String, val icon: ImageVector)
+private data class Tab(val id: Int, val label: String, val icon: ImageVector)
 
 private val TABS = listOf(
-    Tab("Hledat", Icons.Filled.Search),
-    Tab("Žebříčky", Icons.Filled.Star),
-    Tab("Oblíbené", Icons.Filled.Favorite),
-    Tab("Soubory", Icons.Filled.List),
-    Tab("Účet", Icons.Filled.Person),
+    Tab(TAB_HOME, "Domů", Icons.Filled.Home),
+    Tab(TAB_SEARCH, "Hledat", Icons.Filled.Search),
+    Tab(TAB_CHARTS, "Žebříčky", Icons.Filled.Star),
+    Tab(TAB_MOJE, "Moje", Icons.Filled.Favorite),
 )
+private val ACCOUNT_TAB = Tab(TAB_ACCOUNT, "Účet", Icons.Filled.Settings)
+private fun Tab.on(tab: Int) = id == tab || (id == TAB_MOJE && tab == TAB_FILES)
 
 @Composable
 fun App(vm: MainViewModel) {
@@ -359,8 +366,15 @@ fun App(vm: MainViewModel) {
         vm.refreshUser()
         Updater.checkOnce()
     }
-    BackHandler(enabled = vm.tab != 0) { vm.tab = 0 }
+    BackHandler(enabled = vm.tab != TAB_HOME) { vm.tab = TAB_HOME }
 
+    val openTitle: (FavTitle) -> Unit = { t ->
+        if (t.series) seriesReq = SeriesRequest(t.title, null, t.query, t.tmdbId)
+        else versions = VersionsRequest(
+            t.title + if (t.year.isNotEmpty()) " (${t.year})" else "", null, t.query, series = false,
+            tmdbId = t.tmdbId, titles = listOf(t.title, t.original), year = t.year,
+        )
+    }
     val content: @Composable () -> Unit = {
         // Každá záložka si pamatuje posunutí a stav i po přepnutí jinam.
         tabStates.SaveableStateProvider(vm.tab) { when (vm.tab) {
@@ -373,14 +387,12 @@ fun App(vm: MainViewModel) {
                 )
             }
             1 -> ChartsScreen(vm) { chartDetail = it }
-            2 -> FavoritesScreen(vm, onTitle = { t ->
-                if (t.series) seriesReq = SeriesRequest(t.title, null, t.query, t.tmdbId)
-                else versions = VersionsRequest(
-                    t.title + if (t.year.isNotEmpty()) " (${t.year})" else "", null, t.query, series = false,
-                    tmdbId = t.tmdbId, titles = listOf(t.title, t.original), year = t.year,
-                )
-            }) { detail = it }
-            3 -> MyFilesScreen(vm) { detail = it }
+            TAB_HOME -> HomeTab(
+                vm, onAccount = { vm.tab = TAB_ACCOUNT }, onSeries = { seriesReq = it }, onVersions = { versions = it },
+                onChart = { chartDetail = it }, onTitle = openTitle, onOpen = { detail = it },
+            )
+            TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
+            TAB_FILES -> Column { MojeSwitch(vm); MyFilesScreen(vm) { detail = it } }
             else -> AccountScreen(vm)
         } }
     }
@@ -389,6 +401,7 @@ fun App(vm: MainViewModel) {
         // Na šířku a na tabletu: boční navigace, výsledky ve více sloupcích.
         Row(Modifier.fillMaxSize()) {
             NavigationRail(
+                containerColor = MaterialTheme.colorScheme.background,
                 header = {
                     Image(
                         painterResource(R.drawable.logo), null,
@@ -397,9 +410,9 @@ fun App(vm: MainViewModel) {
                 }
             ) {
                 Spacer(Modifier.height(8.dp))
-                TABS.forEachIndexed { i, t ->
+                (TABS + ACCOUNT_TAB).forEach { t ->
                     NavigationRailItem(
-                        selected = vm.tab == i, onClick = { vm.tab = i },
+                        selected = t.on(vm.tab), onClick = { vm.tab = t.id },
                         icon = { Icon(t.icon, null) }, label = { Text(t.label) },
                     )
                 }
@@ -419,9 +432,9 @@ fun App(vm: MainViewModel) {
                 Column {
                 CastMiniBar()
                 NavigationBar {
-                    TABS.forEachIndexed { i, t ->
+                    TABS.forEach { t ->
                         NavigationBarItem(
-                            selected = vm.tab == i, onClick = { vm.tab = i },
+                            selected = t.on(vm.tab), onClick = { vm.tab = t.id },
                             icon = { Icon(t.icon, null) }, label = { Text(t.label) },
                         )
                     }
@@ -440,6 +453,8 @@ fun App(vm: MainViewModel) {
             if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query, r.tmdbId) else versions = r
         }) { chartDetail = null }
     }
+    LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
+    if (isTv) PairCodeDialog() else PairDialog()
     LaunchedEffect(vm.openShow) { vm.openShow?.let { seriesReq = it; vm.openShow = null } }
     seriesReq?.let { SeriesSheet(vm, it, onPickEpisode = { r -> versions = r }) { seriesReq = null } }
     versions?.let { VersionsSheet(vm, it, onOpenDetail = { i -> detail = i }) { versions = null } }
@@ -545,7 +560,7 @@ fun SearchScreen(
     Column(Modifier.fillMaxSize()) {
         SearchHeader(vm, onVoice, onVoiceTv)
         if (vm.searchedQuery.isEmpty()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { HomeScreen(vm, onOpen) }
+            HistoryList(vm)
         } else Results(vm, onOpen, onOpenGroup)
     }
 }
@@ -563,7 +578,6 @@ fun SearchHeader(vm: MainViewModel, onVoice: () -> Unit, onVoiceTv: (() -> Unit)
     }
     Column(
         Modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(cs.primaryContainer.copy(alpha = 0.6f), cs.background)))
             .padding(horizontal = 12.dp)
             .padding(top = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -837,6 +851,19 @@ fun HistoryList(vm: MainViewModel) {
 
 // ======================= oblíbené =======================
 @Composable
+private fun MojeSwitch(vm: MainViewModel) {
+    val tabs = listOf(TAB_MOJE to "Oblíbené", TAB_FILES to "Soubory na Webshare")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
+        tabs.forEachIndexed { i, (id, label) ->
+            SegmentedButton(
+                selected = vm.tab == id, onClick = { vm.tab = id }, icon = {},
+                shape = SegmentedButtonDefaults.itemShape(index = i, count = tabs.size),
+            ) { Text(label, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
 fun FavoritesScreen(vm: MainViewModel, onTitle: (FavTitle) -> Unit, onOpen: (Item) -> Unit) {
     val titles = FavTitles.list(LocalContext.current).filter { vm.showAdult || !it.adult }
     // Složky: "" = všechny bez složky, vlastní složky podle názvu, ADULT = 🔞 pro dospělé.
@@ -998,22 +1025,22 @@ fun AccountScreen(vm: MainViewModel) {
     ) {
         Box(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                .background(Brush.linearGradient(listOf(cs.primary, cs.tertiary)))
+                .background(cs.surfaceContainerHigh)
                 .padding(20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)),
+                    Modifier.size(56.dp).clip(CircleShape).background(cs.primary),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         name.take(1).uppercase().ifEmpty { "?" },
-                        style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineSmall, color = cs.onPrimary, fontWeight = FontWeight.Bold,
                     )
                 }
                 Spacer(Modifier.width(16.dp))
                 Column {
-                    Text(name, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(name, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, fontWeight = FontWeight.Bold)
                     val status = when {
                         u == null && vm.userError == null -> "Načítám stav účtu…"
                         u == null -> vm.userError ?: ""
@@ -1023,7 +1050,7 @@ fun AccountScreen(vm: MainViewModel) {
                         }
                         else -> "Bez VIP: přehrávání může být pomalé"
                     }
-                    Text(status, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.bodyMedium)
+                    Text(status, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1065,12 +1092,7 @@ fun AccountScreen(vm: MainViewModel) {
 
         HorizontalDivider()
         SectionTitle("Hledání")
-        SettingSwitch(
-            "🔞 Obsah pro dospělé (18+)",
-            if (vm.showAdult) "Povoleno: kategorie Erotika je vidět a výsledky se nefiltrují"
-            else "Zakázáno: kategorie Erotika je skrytá a soubory pro dospělé se ve výsledcích nezobrazují",
-            vm.showAdult,
-        ) { vm.setAdultVisible(it) }
+        AdultSwitch(vm)
         OutlinedButton(onClick = { vm.clearHistory() }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) { Text("Smazat historii hledání") }
 
         HorizontalDivider()
@@ -1098,6 +1120,13 @@ fun AccountScreen(vm: MainViewModel) {
                     localIps().takeIf { it.isNotEmpty() }?.let { "\nIP adresa: ${it.joinToString(", ")}" }.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            val phones = Pairing.phones(ctx)
+            Text(
+                if (phones.isEmpty()) "Zatím žádný spárovaný telefon. V telefonu otevři Účet a zvol Spárovat s televizí."
+                else "Spárované telefony: ${phones.joinToString(", ")}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (phones.isNotEmpty()) OutlinedButton(onClick = { Pairing.forgetAll(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Zrušit všechna spárování") }
         } else {
             var textDialog by remember { mutableStateOf(false) }
             var syncing by remember { mutableStateOf(false) }
@@ -1106,6 +1135,21 @@ fun AccountScreen(vm: MainViewModel) {
                 if (saved.isNotEmpty()) "Naposledy použitá: $saved" else "Zatím žádná. Appka televizi najde sama v domácí síti.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            FilledTonalButton(onClick = {
+                scope.launch {
+                    val t = TvLink.target(ctx)
+                    if (t == null) Toast.makeText(ctx, "Televizi s PvS Cinema jsem v síti nenašel. Je zapnutá?", Toast.LENGTH_LONG).show()
+                    else if (TvLink.call(t, "/status", ask = true)?.optBoolean("ok") == true) {
+                        Pairing.setPaired(ctx)
+                        Sync.withTv(ctx, t)
+                        Toast.makeText(ctx, "S televizí ${t.name} je telefon spárovaný ✔", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("🔗 Spárovat s televizí") }
+            var share by remember { mutableStateOf(Sync.enabled(ctx)) }
+            SettingSwitch(
+                "Společné s televizí", "Viděné, oblíbené a rozkoukané budou stejné tady i v televizi. Každý další telefon se zapnutým sdílením je uvidí taky.", share,
+            ) { share = it; Sync.setEnabled(ctx, it) }
             FilledTonalButton(onClick = { textDialog = true }, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(50))) {
                 Text("⌨️ Napsat text do televize")
             }

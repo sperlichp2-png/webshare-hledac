@@ -43,9 +43,13 @@ object Watched {
         return out
     }
 
+    fun raw(ctx: Context): Set<String> = prefs(ctx).getStringSet(KEY, emptySet())?.toSet() ?: emptySet()
+
+    fun replace(ctx: Context, set: Set<String>) = save(ctx, set)
+
     private fun save(ctx: Context, set: Set<String>) {
-        prefs(ctx).edit().putStringSet(KEY, set).apply()
-        version.intValue++
+        prefs(ctx).edit().putStringSet(KEY, set.toSet()).apply()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
     }
 
     fun mark(ctx: Context, ident: String, name: String) {

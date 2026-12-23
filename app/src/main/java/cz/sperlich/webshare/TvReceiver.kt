@@ -140,6 +140,8 @@ fun localIps(): List<String> = try {
 class TvReceiverService : Service() {
     companion object {
         const val PORT = 8765
+        /** Bez spárování jen zjištění jména a samotné spárování. */
+        private val OPEN = setOf("/info", "/pair/start", "/pair")
         const val SERVICE_TYPE = "_wshledac._tcp."
 
         @Volatile
@@ -218,12 +220,14 @@ class TvReceiverService : Service() {
                 val input = BufferedInputStream(s.getInputStream())
                 val reqLine = readLine(input) ?: return
                 var len = 0
+                var key: String? = null
                 while (true) {
                     val l = readLine(input) ?: break
                     if (l.isEmpty()) break
+                    if (l.lowercase().startsWith(Pairing.HEADER.lowercase() + ":")) key = l.substringAfter(':').trim()
                     if (l.lowercase().startsWith("content-length:")) len = l.substringAfter(':').trim().toIntOrNull() ?: 0
                 }
-                val body = if (len in 1..1_000_000) {
+                val body = if (len in 1..8_000_000) {
                     val b = ByteArray(len)
                     var r = 0
                     while (r < len) {
@@ -235,7 +239,8 @@ class TvReceiverService : Service() {
                 } else ""
                 val path = reqLine.split(" ").getOrNull(1)?.substringBefore('?') ?: "/"
                 val resp = try {
-                    route(path, if (body.isNotBlank()) JSONObject(body) else JSONObject())
+                    if (path !in OPEN && !Pairing.allowed(this, key)) JSONObject().put("ok", false).put("pair", true).put("error", "Telefon není spárovaný")
+                    else route(path, if (body.isNotBlank()) JSONObject(body) else JSONObject())
                 } catch (e: Exception) {
                     JSONObject().put("ok", false).put("error", e.message ?: "chyba")
                 }
@@ -261,6 +266,19 @@ class TvReceiverService : Service() {
 
     private fun route(path: String, j: JSONObject): JSONObject = when (path) {
         "/info" -> JSONObject().put("ok", true).put("name", tvName(this)).put("version", BuildConfig.VERSION_NAME)
+        "/pair/start" -> {
+            val code = Pairing.start()
+            if (code == null) JSONObject().put("ok", false).put("error", "Moc špatných pokusů, zkus to za minutu.")
+            else {
+                showCode(code, 8)
+                JSONObject().put("ok", true)
+            }
+        }
+        "/pair" -> JSONObject().put("ok", Pairing.finish(this, j.optString("code"), j.optString("key"), j.optString("phone")))
+        "/state" -> {
+            val s = Sync.merge(this, j.optJSONObject("state") ?: JSONObject())
+            JSONObject().put("ok", true).put("state", s)
+        }
         "/play" -> {
             val url = j.getString("url")
             onMain {
@@ -316,7 +334,7 @@ class TvReceiverService : Service() {
             j.optString("osLangs").takeIf { it.isNotEmpty() }?.let { st.osLangs = it }
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
-            if (j.has("adult")) st.showAdult = j.optBoolean("adult")
+            j.optString("pin18").takeIf { it.isNotEmpty() }?.let { st.pinHash = it }
             getSharedPreferences("prehravac", Context.MODE_PRIVATE).edit().apply {
                 if (j.has("subSize")) putFloat("velikost_titulku", j.optDouble("subSize", 1.0).toFloat())
                 if (j.has("subBg")) putBoolean("pozadi_titulku", j.optBoolean("subBg"))
@@ -358,6 +376,15 @@ class TvReceiverService : Service() {
             TvBridge.player?.status() ?: JSONObject().put("ok", true).put("active", false)
         }
         else -> JSONObject().put("ok", false).put("error", "neznámý příkaz")
+    }
+
+    /** Kód ukáže i přes puštěný film nebo jinou appku. */
+    private fun showCode(code: String, times: Int) {
+        main.post {
+            if (Pairing.tvCode != code || times <= 0) return@post
+            android.widget.Toast.makeText(this, "PvS Cinema – kód pro telefon: ${code.chunked(3).joinToString(" ")}", android.widget.Toast.LENGTH_LONG).show()
+            main.postDelayed({ showCode(code, times - 1) }, 3600)
+        }
     }
 
     private fun register() {
@@ -633,26 +660,33 @@ object TvLink {
         null
     }
 
-    /** Rychlý dotaz bez těla (např. /voicewait). */
-    suspend fun get(t: TvTarget, path: String): JSONObject? =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    /** Volání televize s klíčem telefonu. Když televize telefon nezná a ask = true, otevře se spárování. */
+    suspend fun call(t: TvTarget, path: String, body: JSONObject? = null, ask: Boolean = false, retry: (() -> Unit)? = null): JSONObject? {
+        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val req = okhttp3.Request.Builder().url("http://${t.host}:${t.port}$path").build()
+                val req = okhttp3.Request.Builder().url("http://${t.host}:${t.port}$path").apply {
+                    if (body == null || !path.startsWith("/pair")) App.ctx?.let { header(Pairing.HEADER, Pairing.key(it)) }
+                    if (body != null) post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                }.build()
                 http.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}") }
             } catch (e: Exception) {
                 null
             }
         }
-
-    suspend fun post(t: TvTarget, path: String, body: JSONObject): Boolean =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                val req = okhttp3.Request.Builder().url("http://${t.host}:${t.port}$path")
-                    .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                http.newCall(req).execute().use { r -> JSONObject(r.body?.string() ?: "{}").optBoolean("ok") }
-            } catch (e: Exception) {
-                false
-            }
+        if (ask && r?.optBoolean("pair") == true) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            Pairing.retry = retry
+            Pairing.asking = t
         }
+        return r
+    }
+
+    suspend fun get(t: TvTarget, path: String): JSONObject? = call(t, path)
+
+    suspend fun post(t: TvTarget, path: String, body: JSONObject): Boolean = call(t, path, body, ask = true)?.optBoolean("ok") == true
+}
+
+/** Kontext appky pro volání na televizi. */
+object App {
+    @Volatile
+    var ctx: Context? = null
 }

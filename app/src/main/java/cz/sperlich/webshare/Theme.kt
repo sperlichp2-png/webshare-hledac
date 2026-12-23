@@ -6,6 +6,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -18,69 +23,59 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-// Vlastní barvy appky (modrá + jantarová) pro telefony bez barev podle tapety nebo když jsou vypnuté.
+// Vlastní barvy appky: tmavé pozadí, jantarová pro přehrávání a výběr.
 private val LightBrand = lightColorScheme(
-    primary = Color(0xFF1B5FBF),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD7E3FF),
-    onPrimaryContainer = Color(0xFF001B3F),
-    secondary = Color(0xFF555F71),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD9E3F8),
-    onSecondaryContainer = Color(0xFF121C2B),
-    tertiary = Color(0xFF9A5A00),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFDCBE),
-    onTertiaryContainer = Color(0xFF311900),
-    background = Color(0xFFF9F9FF),
-    onBackground = Color(0xFF191C20),
-    surface = Color(0xFFF9F9FF),
-    onSurface = Color(0xFF191C20),
-    surfaceVariant = Color(0xFFE0E2EC),
-    onSurfaceVariant = Color(0xFF44474E),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF2F3FA),
-    surfaceContainer = Color(0xFFEDEDF4),
-    surfaceContainerHigh = Color(0xFFE7E8EE),
-    surfaceContainerHighest = Color(0xFFE1E2E9),
-    outline = Color(0xFF74777F),
-    outlineVariant = Color(0xFFC4C6D0),
+    primary = Color(0xFF7D5200), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE0AE), onPrimaryContainer = Color(0xFF271900),
+    secondary = Color(0xFF4C5A60), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDDE4E6), onSecondaryContainer = Color(0xFF12181D),
+    tertiary = Color(0xFF1D4F7A), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFCFE4F7), onTertiaryContainer = Color(0xFF0B2438),
+    background = Color(0xFFF6F7F6), onBackground = Color(0xFF12181D),
+    surface = Color(0xFFF6F7F6), onSurface = Color(0xFF12181D),
+    surfaceVariant = Color(0xFFDDE3E3), onSurfaceVariant = Color(0xFF45524F),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFEFF2F1),
+    surfaceContainer = Color(0xFFE9EDEC), surfaceContainerHigh = Color(0xFFE2E7E6),
+    surfaceContainerHighest = Color(0xFFD8DFDE), outline = Color(0xFF6B787C), outlineVariant = Color(0xFFBFC9C8),
 )
 
 private val DarkBrand = darkColorScheme(
-    primary = Color(0xFFABC7FF),
-    onPrimary = Color(0xFF002F65),
-    primaryContainer = Color(0xFF00458E),
-    onPrimaryContainer = Color(0xFFD7E3FF),
-    secondary = Color(0xFFBDC7DC),
-    onSecondary = Color(0xFF273141),
-    secondaryContainer = Color(0xFF3E4759),
-    onSecondaryContainer = Color(0xFFD9E3F8),
-    tertiary = Color(0xFFFFB870),
-    onTertiary = Color(0xFF4F2800),
-    tertiaryContainer = Color(0xFF703C00),
-    onTertiaryContainer = Color(0xFFFFDCBE),
-    background = Color(0xFF111318),
-    onBackground = Color(0xFFE1E2E9),
-    surface = Color(0xFF111318),
-    onSurface = Color(0xFFE1E2E9),
-    surfaceVariant = Color(0xFF44474E),
-    onSurfaceVariant = Color(0xFFC4C6D0),
-    surfaceContainerLowest = Color(0xFF0C0E13),
-    surfaceContainerLow = Color(0xFF191C20),
-    surfaceContainer = Color(0xFF1D2024),
-    surfaceContainerHigh = Color(0xFF282A2F),
-    surfaceContainerHighest = Color(0xFF33353A),
-    outline = Color(0xFF8E9099),
-    outlineVariant = Color(0xFF44474E),
+    primary = Color(0xFFFFC24B), onPrimary = Color(0xFF17130A),
+    primaryContainer = Color(0xFF453510), onPrimaryContainer = Color(0xFFFFE0A3),
+    secondary = Color(0xFFB4BEBD), onSecondary = Color(0xFF12181D),
+    secondaryContainer = Color(0xFF263036), onSecondaryContainer = Color(0xFFF1F3F0),
+    tertiary = Color(0xFF8FB8E8), onTertiary = Color(0xFF0F2140),
+    tertiaryContainer = Color(0xFF17414A), onTertiaryContainer = Color(0xFFD5ECEF),
+    background = Color(0xFF0C1014), onBackground = Color(0xFFF1F3F0),
+    surface = Color(0xFF0C1014), onSurface = Color(0xFFF1F3F0),
+    surfaceVariant = Color(0xFF263036), onSurfaceVariant = Color(0xFFB4BEBD),
+    surfaceContainerLowest = Color(0xFF080B0E), surfaceContainerLow = Color(0xFF12181D),
+    surfaceContainer = Color(0xFF151C21), surfaceContainerHigh = Color(0xFF1A2227),
+    surfaceContainerHighest = Color(0xFF263036), outline = Color(0xFF6B787C), outlineVariant = Color(0xFF3A474C),
 )
+
+private val Archivo = FontFamily(
+    Font(R.font.archivo_regular, FontWeight.Normal), Font(R.font.archivo_semi, FontWeight.SemiBold),
+    Font(R.font.archivo_semi, FontWeight.Medium), Font(R.font.archivo_bold, FontWeight.Bold), Font(R.font.archivo_bold, FontWeight.Black),
+)
+/** Široký řez pro velké názvy. */
+val Wide = FontFamily(Font(R.font.archivo_wide, FontWeight.Normal))
+
+private val AppType = Typography().run {
+    fun TextStyle.f() = copy(fontFamily = Archivo)
+    copy(
+        displayLarge.f(), displayMedium.f(), displaySmall.f(), headlineLarge.f(), headlineMedium.f(), headlineSmall.f(),
+        titleLarge.f(), titleMedium.f(), titleSmall.f(), bodyLarge.f(), bodyMedium.f(), bodySmall.f(),
+        labelLarge.f(), labelMedium.f(), labelSmall.f(),
+    )
+}
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(22.dp),
 )
 
 val canUseDynamicColor: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -111,5 +106,5 @@ fun AppTheme(mode: Int, dynamic: Boolean, content: @Composable () -> Unit) {
             }
         }
     }
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppType, content = content)
 }

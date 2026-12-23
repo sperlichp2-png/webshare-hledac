@@ -39,7 +39,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-private val FOCUS_COLOR = Color(0xFFFFD600)
+private val FOCUS_COLOR = Color(0xFFFFC24B)
 
 /**
  * Na televizi nakreslí přes obsah velký žlutý rámeček kolem prvku, na kterém je právě ovladač.
@@ -61,13 +61,12 @@ fun Modifier.tvFocusFrame(): Modifier = composed {
             if (o == null || t == null || !o.isAttached || !t.isAttached) return@drawWithContent
             val r = o.localBoundingBoxOf(t)
             if (r.width <= 0f || r.height <= 0f) return@drawWithContent
-            val out = 3.dp.toPx()
+            val out = 4.dp.toPx()
             val topLeft = Offset(r.left - out, r.top - out)
             val box = Size(r.width + 2 * out, r.height + 2 * out)
             val corner = CornerRadius(14.dp.toPx())
-            drawRoundRect(FOCUS_COLOR.copy(alpha = 0.18f), topLeft, box, corner)
             drawRoundRect(Color.Black, topLeft, box, corner, style = Stroke(8.dp.toPx()))
-            drawRoundRect(FOCUS_COLOR, topLeft, box, corner, style = Stroke(5.dp.toPx()))
+            drawRoundRect(FOCUS_COLOR, topLeft, box, corner, style = Stroke(4.dp.toPx()))
         }
         .onFocusedBoundsChanged { target = it }
 }

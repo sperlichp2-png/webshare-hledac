@@ -370,7 +370,7 @@ suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): S
         .put("osLangs", vm.store.osLangs)
         .put("theme", vm.themeMode)
         .put("dynamic", vm.dynamicColor)
-        .put("adult", vm.showAdult)
+        .put("pin18", vm.store.pinHash)
         .apply {
             val pp = ctx.getSharedPreferences("prehravac", android.content.Context.MODE_PRIVATE)
             put("subSize", pp.getFloat("velikost_titulku", 1.0f).toDouble())

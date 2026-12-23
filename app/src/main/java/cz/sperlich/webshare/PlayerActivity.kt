@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import coil.load
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
@@ -96,9 +97,9 @@ class PlayerActivity : ComponentActivity() {
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f, "Extra" to 2.0f)
         private val ROTATIONS = listOf(
-            "🔄 Šířka" to "Na šířku (otáčí se jen mezi oběma stranami)",
-            "🔄 Výška" to "Na výšku",
-            "🔄 Auto" to "Otáčí se podle toho, jak držíš telefon",
+            "Na šířku" to "Na šířku (otáčí se jen mezi oběma stranami)",
+            "Na výšku" to "Na výšku",
+            "Otáčení auto" to "Otáčí se podle toho, jak držíš telefon",
         )
         /** Zesílení středového kanálu (dialogy) při smíchání 5.1/7.1 do stereo – jako v Kodi. */
         private val CENTER_LEVELS = listOf(
@@ -266,16 +267,16 @@ class PlayerActivity : ComponentActivity() {
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(dp(8), dp(9), dp(8), dp(9))
+        setPadding(dp(6), dp(11), dp(6), dp(11))
         background = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.rgb(255, 214, 0))
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.rgb(255, 194, 75))
                 setStroke(dp(3), Color.WHITE)
             })
             addState(intArrayOf(), GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.argb(110, 255, 255, 255))
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.argb(90, 60, 74, 82))
             })
         }
         isFocusable = true
@@ -319,7 +320,8 @@ class PlayerActivity : ComponentActivity() {
             setShowSubtitleButton(true)
             setShowNextButton(false)
             setShowPreviousButton(false)
-            controllerShowTimeoutMs = 3500
+            controllerShowTimeoutMs = 4000
+            setControllerAnimationEnabled(false)
             resizeMode = if (prefs.getBoolean("vyplnit", false)) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
@@ -360,21 +362,22 @@ class PlayerActivity : ComponentActivity() {
         titleRow.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(titleRow)
 
-        buttonBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        topBar.addView(buttonBox, LinearLayout.LayoutParams(-1, -2))
+        // Tlačítka jsou dole pod časovou osou, schovávají se spolu s ovládáním.
+        buttonBox = playerView.findViewById<LinearLayout>(R.id.pvs_actions) ?: LinearLayout(this).also { topBar.addView(it) }
+        buttonBox.orientation = LinearLayout.VERTICAL
 
+        pills.add(pill("Zvuk") { audioDialog() })
+        if (!isAudio) pills.add(pill("Titulky") { subtitleDialog() })
         if (!isTv) {
-            pills.add(pill("☀ Jas") { showSlider(brightSlider) })
-            pills.add(pill("🔊 Hlasitost") { showSlider(volumeSlider) })
-        }
-        pills.add(pill("🎧 Zvuk") { audioDialog() })
-        if (isTv) pills.add(pill("🎤 Hlas") { phoneVoice() })
-        val zoomPill = pill(if (zoomed) "⤡ Celé" else "⤢ Vyplnit") {}
+            pills.add(pill("Jas") { showSlider(brightSlider) })
+            pills.add(pill("Hlasitost") { showSlider(volumeSlider) })
+        } else pills.add(pill("Hlas") { phoneVoice() })
+        val zoomPill = pill(if (zoomed) "Celé video" else "Vyplnit") {}
         zoomPill.setOnClickListener {
             zoomed = !zoomed
             prefs.edit().putBoolean("vyplnit", zoomed).apply()
             playerView.resizeMode = if (zoomed) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            zoomPill.text = if (zoomed) "⤡ Celé" else "⤢ Vyplnit"
+            zoomPill.text = if (zoomed) "Celé video" else "Vyplnit"
             flash(if (zoomed) "Obraz vyplňuje celý displej (okraje se oříznou)" else "Celé video bez ořezu")
         }
         pills.add(zoomPill)
@@ -389,6 +392,7 @@ class PlayerActivity : ComponentActivity() {
             }
             pills.add(rotatePill)
         }
+        if (NameParser.episode(intent.getStringExtra(EXTRA_NAME) ?: "") != null) pills.add(pill("Další díl") { playNextNow() })
         layoutPills()
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         ViewCompat.setOnApplyWindowInsetsListener(topBar) { v, insets ->
@@ -455,7 +459,7 @@ class PlayerActivity : ComponentActivity() {
         }
         seekProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(66, 133, 244))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 194, 75))
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(110, 255, 255, 255))
         }
         seekPanel.addView(seekText)
@@ -799,7 +803,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
                     positions.edit().remove(ident).apply()
-                    WatchStore.remove(this@PlayerActivity, ident)
+                    finishWatch()
                     markWatched()
                 }
                 if (state == Player.STATE_ENDED) offerNextEpisode()
@@ -855,6 +859,25 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Tlačítko „Další díl“: přejde hned, bez čekání na konec. */
+    private fun playNextNow() {
+        val name = intent.getStringExtra(EXTRA_NAME) ?: return
+        val from = ident
+        val store = Storage(this)
+        val api = WebshareApi(store.token, store.deviceUuid)
+        flash("Hledám další díl…")
+        lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) { NextEpisode.find(api, name, store.showAdult) }
+            if (isFinishing || ident != from) return@launch
+            if (next == null) flash("Další díl jsem na Webshare nenašel")
+            else {
+                savePosition()
+                cancelNext()
+                playNext(api, next)
+            }
+        }
+    }
+
     private fun cancelNext() {
         nextTicker?.let { ui.removeCallbacks(it) }
         nextTicker = null
@@ -866,13 +889,49 @@ class PlayerActivity : ComponentActivity() {
         cancelNext()
         var left = 10
         val ep = next.episode?.let { "S%02dE%02d".format(it.first, it.second) } ?: ""
-        val d = dialog()
-            .setTitle("Další díl $ep")
-            .setMessage("${next.f.name}\n\nSpustí se za $left s")
-            .setPositiveButton("▶ Přehrát hned") { _, _ -> cancelNext(); playNext(api, next) }
-            .setNegativeButton("Zrušit") { _, _ -> cancelNext() }
+        val count = TextView(this).apply {
+            setTextColor(Color.rgb(180, 190, 189))
+            textSize = 15f
+            text = "Další díl za $left s"
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(8))
+            if (next.f.img.isNotEmpty()) addView(
+                android.widget.ImageView(this@PlayerActivity).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    load(next.f.img)
+                },
+                LinearLayout.LayoutParams(dp(150), dp(84)).apply { marginEnd = dp(16) },
+            )
+            addView(LinearLayout(this@PlayerActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(count)
+                addView(TextView(this@PlayerActivity).apply {
+                    setTextColor(Color.WHITE)
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
+                    text = "${next.title} $ep".trim()
+                    maxLines = 2
+                })
+                addView(TextView(this@PlayerActivity).apply {
+                    setTextColor(Color.rgb(205, 213, 211))
+                    textSize = 14f
+                    text = listOf(next.lang, next.quality).filter { it.isNotEmpty() }.joinToString(" · ")
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val d = dialog().setView(box)
+            .setPositiveButton("Přehrát hned") { _, _ -> cancelNext(); playNext(api, next) }
+            .setNegativeButton("Zpět na díly") { _, _ -> cancelNext(); finish() }
             .setOnCancelListener { cancelNext() }
             .show()
+        d.window?.apply {
+            setGravity(Gravity.BOTTOM or Gravity.END)
+            setLayout(minOf(dp(480), resources.displayMetrics.widthPixels), -2)
+            setDimAmount(0.25f)
+        }
         nextDialog = d
         d.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
         val tick = object : Runnable {
@@ -882,7 +941,7 @@ class PlayerActivity : ComponentActivity() {
                     cancelNext()
                     playNext(api, next)
                 } else {
-                    d.setMessage("${next.f.name}\n\nSpustí se za $left s")
+                    count.text = "Další díl za $left s"
                     ui.postDelayed(this, 1000)
                 }
             }
@@ -933,7 +992,9 @@ class PlayerActivity : ComponentActivity() {
         return org.json.JSONObject()
             .put("ok", true)
             .put("active", true)
-            .put("title", title)
+            .put("title", title).put("ident", ident).put("name", intent.getStringExtra(EXTRA_NAME) ?: title)
+            .put("img", intent.getStringExtra(EXTRA_IMG) ?: "").put("type", intent.getStringExtra(EXTRA_TYPE) ?: "")
+            .put("size", intent.getLongExtra(EXTRA_SIZE, 0L))
             .put("playing", p.isPlaying)
             .put("buffering", p.playbackState == Player.STATE_BUFFERING)
             .put("pos", p.currentPosition)
@@ -1433,6 +1494,17 @@ class PlayerActivity : ComponentActivity() {
         Watched.mark(this, ident, intent.getStringExtra(EXTRA_NAME) ?: title)
     }
 
+    private fun currentWatch(pos: Long, dur: Long) = Watch(
+        ident = ident, name = intent.getStringExtra(EXTRA_NAME) ?: title, title = title,
+        img = intent.getStringExtra(EXTRA_IMG) ?: "", type = intent.getStringExtra(EXTRA_TYPE) ?: "",
+        size = intent.getLongExtra(EXTRA_SIZE, 0L), pos = pos, dur = dur, time = System.currentTimeMillis(),
+    )
+
+    private fun finishWatch() {
+        if (isAudio || intent.getBooleanExtra(EXTRA_ADULT, false)) WatchStore.remove(this, ident)
+        else WatchStore.finish(this, currentWatch(0L, 0L))
+    }
+
     private fun savePosition() {
         val p = player ?: return
         if (ident.isEmpty()) return
@@ -1446,20 +1518,9 @@ class PlayerActivity : ComponentActivity() {
         // Pokračovat v přehrávání (bez obsahu pro dospělé a bez hudby).
         val adult = intent.getBooleanExtra(EXTRA_ADULT, false)
         if (unfinished && !adult && !isAudio) {
-            WatchStore.upsert(
-                this,
-                Watch(
-                    ident = ident,
-                    name = intent.getStringExtra(EXTRA_NAME) ?: title,
-                    title = title,
-                    img = intent.getStringExtra(EXTRA_IMG) ?: "",
-                    type = intent.getStringExtra(EXTRA_TYPE) ?: "",
-                    size = intent.getLongExtra(EXTRA_SIZE, 0L),
-                    pos = pos,
-                    dur = if (dur > 0) dur else 0L,
-                    time = System.currentTimeMillis(),
-                ),
-            )
+            WatchStore.upsert(this, currentWatch(pos, if (dur > 0) dur else 0L))
+        } else if (watchFinished(pos, dur)) {
+            finishWatch()
         } else if (!unfinished) {
             WatchStore.remove(this, ident)
         }
