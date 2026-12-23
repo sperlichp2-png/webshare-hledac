@@ -48,7 +48,7 @@ android {
         compose true
         buildConfig true
     }
-    testOptions { unitTests { includeAndroidResources = true } }
+    testOptions { unitTests { includeAndroidResources = true; all { testLogging { showStandardStreams = true } } } }
     lint {
         abortOnError false
         checkReleaseBuilds false

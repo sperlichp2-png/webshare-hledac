@@ -70,13 +70,15 @@ class NahledTest {
             }
             rule.waitForIdle()
         }
+        val f = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes()
+        println("OVLADAC $name dotyk=${rule.activity.window.decorView.isInTouchMode} vybrano=${f.map { it.boundsInRoot }}")
         var amber = 0
         rule.runOnIdle {
             val b = draw(rule.activity.window.decorView)
             save(name, b)
             for (x in 0 until b.width step 2) for (y in 0 until b.height step 2) if (b.getPixel(x, y) == 0xFFFFC24B.toInt()) amber++
         }
-        println("jantarových bodů $name: $amber")
+        println("OVLADAC body $name: $amber")
     }
 
     private fun tv() = org.robolectric.Shadows.shadowOf(app.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager)
@@ -163,6 +165,14 @@ class NahledTest {
         tv = Sync.merge(app, phone)
         assertEquals(0, FavTitles.read(app).size)
         assertFalse(tv.getJSONObject("tit").getJSONObject("tv:vlak|").has("v"))
+    }
+
+    @Test fun ikony() {
+        for (id in listOf(androidx.media3.ui.R.drawable.exo_styled_controls_play, androidx.media3.ui.R.drawable.exo_styled_controls_pause)) {
+            val v = android.util.TypedValue()
+            app.resources.getValue(id, v, true)
+            println("OVLADAC ikona ${v.string}")
+        }
     }
 
     @Test fun parovani() {
