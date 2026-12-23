@@ -548,6 +548,20 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
         }
     }
 
+    // Doplní díly, které obecné hledání série minulo.
+    var filling by remember(req) { mutableStateOf(false) }
+    LaunchedEffect(epInfo) {
+        val sh = show ?: return@LaunchedEffect
+        val sn = current?.takeIf { it > 0 } ?: return@LaunchedEffect
+        if (epInfo.isEmpty()) return@LaunchedEffect
+        filling = true
+        try {
+            items = SeriesFinder.fillEpisodes(vm, sh, sn, epInfo.keys.sorted()).items
+        } finally {
+            filling = false
+        }
+    }
+
     // Celá stránka místo spodního okna: nahoře návrat a název, pod tím série, zbytek displeje jsou díly.
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
@@ -613,6 +627,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                             }
                         }
                         val (packs, episodes, _) = episodesBySeason[current] ?: Triple(emptyList(), java.util.TreeMap<Int, List<Item>>(), 0)
+                        if (filling) Text("Dohledávám další díly…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                         val seasonFiles = episodes.values.flatten() + packs
                         if (Watched.has(ctx, seasonFiles)) {
                             androidx.compose.material3.TextButton(

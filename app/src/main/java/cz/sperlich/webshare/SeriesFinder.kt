@@ -54,6 +54,42 @@ object SeriesFinder {
         }
     }
 
+    /**
+     * Cílené hledání každého dílu („Název S01E09“), stejně jako Kodi při spuštění dílu.
+     * Obecné hledání série vrací jen omezený počet souborů a některé díly v něm chybí.
+     * Vrací seriál doplněný o nově nalezené soubory.
+     */
+    suspend fun fillEpisodes(vm: MainViewModel, show: Show, season: Int, episodes: Collection<Int>): Show {
+        val gate = Semaphore(8)
+        val files = coroutineScope {
+            episodes.take(40).flatMap { e ->
+                show.titles.take(2).map { "$it S%02dE%02d".format(season, e) } +
+                    "${show.titles.first()} %dx%02d".format(season, e)
+            }.map { q ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        try {
+                            vm.api.search(NameParser.stripDiacritics(q), "video", "", 100, 0).files
+                        } catch (ex: WebshareException) {
+                            emptyList()
+                        }
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+        val latest = cache[show.id]?.second ?: show
+        val known = latest.items.map { it.f.ident }.toHashSet()
+        val added = files.distinctBy { it.ident }
+            .filter { it.ident !in known && matches(it.name, show.titles) && NameParser.episode(it.name)?.first == season }
+            .map { Item.of(it) }
+            .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
+            .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
+        if (added.isEmpty()) return latest
+        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added)
+        cache[latest.id]?.let { (ts, _) -> cache[latest.id] = ts to out }
+        return out
+    }
+
     /** null = TMDB seriál nezná nebo na Webshare k němu nic není (použije se obyčejné hledání). */
     suspend fun load(vm: MainViewModel, tmdbId: Int?, name: String): Show? {
         if (vm.tmdbKey.isBlank()) return null
