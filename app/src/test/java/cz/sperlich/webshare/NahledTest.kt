@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -180,6 +181,43 @@ class NahledTest {
         assertEquals(2 to 4, r.episode)
         assertEquals(1_400_000L, r.resumeAt)
         assertEquals(1 to 8, versionsFor(v, v.watching[2], true).episode)
+    }
+
+    /** Stejné odpovědi, jaké 23. 12. 2026 vracel Webshare. */
+    @Test fun simpsonovi() {
+        fun f(n: String, mb: Long = 250) = WsFile(n, n, n.substringAfterLast('.'), mb * 1024 * 1024, "")
+        val t = listOf("Simpsonovi", "The Simpsons")
+        assertTrue(SeriesFinder.matches("The.Simpsons.S38E12.720p.HEVC.x265-MeGusta.mkv", t))
+        assertTrue(SeriesFinder.matches("33x23 S Lokim nejsou žerty-The Simpsons - The good, the Bart, and the Loki.mkv", t))
+        assertFalse(SeriesFinder.matches("Fortnite.x.The.Simpsons.S01E01.1080p.mkv", t))
+        assertFalse(SeriesFinder.matches("Grimm S01E01.mkv", t))
+        // Cizí seriály na konci výsledků = shody došly; total 1000 neznamená, že něco chybí.
+        val s38 = SearchResult(1000, (1..20).map { f("The.Simpsons.S38E12.v$it.mkv") } + (1..3).map { f("The.Challenge.S38E1$it.mkv") })
+        assertTrue(SeriesFinder.exhausted("The Simpsons S38", s38, 100))
+        assertFalse(SeriesFinder.exhausted("The Simpsons S38", SearchResult(1000, s38.files.take(20)), 100))
+        assertTrue(SeriesFinder.exhausted("The Simpsons", SearchResult(62, s38.files.take(20)), 100))
+        // Dostupnost: samé obrázky, film a cizí seriály = není.
+        var asked = 0
+        val none = { q: String, _: Int, _: Int -> asked++; if (q.contains("S01")) SearchResult(1000, listOf(f("Grimm S01E01.mkv"))) else SearchResult(59, listOf(f("Simpsonovi ve filmu 2007 CZ.avi", 700), f("The.Simpsons.S01E01.mkv.jpg", 0))) }
+        assertEquals(0, SeriesFinder.showFiles(none, t))
+        assertEquals(2, asked)
+        assertEquals(20, SeriesFinder.showFiles({ _, _, _ -> s38 }, t))
+        // Krátké díly nejsou ukázky, speciál je díl 0.
+        assertFalse(NameParser.isTrailer("Krtecek S01E05.avi", 45L * 1024 * 1024))
+        assertTrue(NameParser.isTrailer("the.simpsons.s38e08.1080p.web.h264-cakes-sample.mkv", 28L * 1024 * 1024))
+        assertTrue(NameParser.isTrailer("Majak 2019.mkv", 45L * 1024 * 1024))
+        assertEquals(34 to 0, NameParser.episode("Simpsonovi s34e00.mkv"))
+        assertEquals(1 to 5, NameParser.episode("Serial 1x05.mkv"))
+    }
+
+    /** Popis delší než tři řádky, kurzor na druhém tlačítku i v řadě Rozkoukané: název filmu musí zůstat vidět. */
+    private fun heroVm() = vm().apply { watching.forEach { art[it.key] = Art(overview = "Dlouhý popis filmu, který se nevejde na tři řádky. ".repeat(12)) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisTv() { val v = heroVm(); tvShot("h-popis-tv", listOf(20, 20, 19, 22, 22)) { Home(v) }; rule.onNodeWithText("Celý popis").assertExists() }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisTvRada() { val v = heroVm(); tvShot("i-popis-rada", listOf(20, 20, 22)) { Home(v) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun popisTelefon() { val v = heroVm(); shot("j-popis-telefon") { Home(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun popisOkno() {
+        rule.setContent { AppTheme(2, false) { OverviewDialog("Velký film", "Dlouhý popis. ".repeat(200)) {} } }
+        rule.onNodeWithText("Zavřít").assertExists()
     }
 
     @Test fun nazvyDiluARezim() {

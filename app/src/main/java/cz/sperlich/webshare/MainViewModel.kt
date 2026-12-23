@@ -129,6 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         Private.clean(app)
+        Tmdb.cacheDir = app.cacheDir
         store.showAdult = false // po otevření appky je 18+ vždy zamčené
     }
     var showAdult by mutableStateOf(false)
@@ -238,11 +239,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 try { Tmdb(key).findTv(text) } catch (e: TmdbException) { emptyList() }
             }
             val q = normTitle(text)
-            tvMatches.addAll(
-                found.filter { normTitle(it.title).contains(q) || normTitle(it.original).contains(q) }
-                    .sortedByDescending { normTitle(it.title) == q || normTitle(it.original) == q }
-                    .take(8)
-            )
+            val near = found.filter { normTitle(it.title).contains(q) || normTitle(it.original).contains(q) }
+                .sortedByDescending { normTitle(it.title) == q || normTitle(it.original) == q }.take(5)
+            // Nabídnout jen seriály, které na Webshare opravdu jsou (při výpadku raději ukázat).
+            val there = near.map { t ->
+                async(Dispatchers.IO) { try { countOnWebshare(t) != 0 } catch (e: WebshareException) { true } }
+            }
+            near.forEachIndexed { i, t -> if (there[i].await()) tvMatches.add(t) }
         }
     }
 
@@ -420,7 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val chartAvail = mutableStateMapOf<String, Int>()
     var onlyAvailable by mutableStateOf(store.onlyAvailable)
         private set
-    private val availSem = kotlinx.coroutines.sync.Semaphore(4)
+    private val availSem = kotlinx.coroutines.sync.Semaphore(6)
 
     fun setOnlyAvail(on: Boolean) {
         onlyAvailable = on
@@ -444,30 +447,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun chartChecking(): Int = chartItems.count { (chartAvail[it.type + it.id] ?: -1) == -1 }
 
-    private fun countOnWebshare(t: TmdbItem): Int {
-        if (t.type != "tv") return SeriesFinder.movieFiles(
-            { q, n, o -> api.search(q, "video", "", n, o) }, listOf(t.title, t.original), t.year, deep = false,
-        ).size
-        fun count(title: String): Int {
-            if (title.isBlank()) return 0
-            val q = normTitle(title)
-            return api.search(title, "video", "", 40, 0).files.map { Item.of(it) }.count { i ->
-                i.isVideo && !NameParser.isTrailer(i.f.name, i.f.size) &&
-                    if (t.type == "tv") {
-                        i.isSeries && normTitle(i.title).let { x -> x.contains(q) || (q.contains(x) && x.length > 2) }
-                    } else {
-                        SeriesFinder.movieMatches(i.f.name, listOf(t.title, t.original), t.year)
-                    }
-            }
-        }
-        val a = count(t.title)
-        return if (a == 0 && t.original.isNotEmpty() && t.original != t.title) count(t.original) else a
+    /** Dostupnost se pamatuje (co je, tři dny; co není, půl dne) – po spuštění se nemusí ověřovat všechno znovu. */
+    private val availPrefs = app.getSharedPreferences("dostupnost", android.content.Context.MODE_PRIVATE)
+
+    private fun knownAvail(key: String): Int? {
+        val (n, at) = availPrefs.getString(key, null)?.split(':')?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 } ?: return null
+        val age = System.currentTimeMillis() - at
+        return n.toInt().takeIf { age < if (n > 0) 3 * 86_400_000L else 43_200_000L }
+    }
+
+    private fun saveAvail(key: String, n: Int) {
+        val e = availPrefs.edit()
+        if (availPrefs.all.size > 3000) e.clear()
+        e.putString(key, "$n:${System.currentTimeMillis()}").apply()
+    }
+
+    private fun countOnWebshare(t: TmdbItem): Int = knownAvail(t.type + t.id) ?: run {
+        val search = { q: String, n: Int, o: Int -> api.search(q, "video", "", n, o) }
+        val names = listOf(t.title, t.original)
+        val n = if (t.type == "tv") SeriesFinder.showFiles(search, names) else SeriesFinder.movieFiles(search, names, t.year, deep = false).size
+        saveAvail(t.type + t.id, n)
+        n
+    }
+
+    /** Seriál, u kterého se při otevření nic nenašlo, se přestane nabízet. */
+    fun showMissing(id: Int) {
+        saveAvail("tv$id", 0)
+        chartAvail["tv$id"] = 0
+        homeKids.removeAll { it.id == id && it.type == "tv" }
+        homePopular.removeAll { it.id == id && it.type == "tv" }
+        tvMatches.removeAll { it.id == id }
     }
 
     private fun checkAvailability(list: List<TmdbItem>) {
         list.forEach { t ->
             val key = t.type + t.id
             if (chartAvail.containsKey(key)) return@forEach
+            knownAvail(key)?.let { chartAvail[key] = it; return@forEach }
             chartAvail[key] = -1
             availJobs += viewModelScope.launch {
                 availSem.acquire()
@@ -524,8 +540,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             mix(c.await(), d.await()).filter { it.poster.isNotEmpty() }.take(24)
                     }
                 }
-                homeKids.clear(); homeKids.addAll(kids.distinctBy { it.type + it.id })
-                homePopular.clear(); homePopular.addAll(popular.distinctBy { it.type + it.id })
+                homeKids.clear(); homeKids.addAll(kids.distinctBy { it.type + it.id }.filter { knownAvail(it.type + it.id) != 0 })
+                homePopular.clear(); homePopular.addAll(popular.distinctBy { it.type + it.id }.filter { knownAvail(it.type + it.id) != 0 })
                 // Tituly, které na Webshare nejsou, z řad postupně zmizí.
                 val sem = kotlinx.coroutines.sync.Semaphore(3)
                 (homeKids + homePopular).distinctBy { it.type + it.id }.forEach { item ->

@@ -47,6 +47,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -105,7 +107,7 @@ fun HomeTab(
                 val art = vm.art[hero.key]
                 Hero(
                     image = art?.backdrop.orEmpty().ifEmpty { hero.img },
-                    title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = if (wide) art?.overview.orEmpty() else "",
+                    title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = art?.overview.orEmpty(),
                     progress = if (hero.done) null else hero.progress, wide = wide, side = side,
                     onAccount = if (wide) null else onAccount,
                 ) {
@@ -124,7 +126,7 @@ fun HomeTab(
                 if (t != null) Hero(
                     image = t.backdrop, title = t.title,
                     line = listOf(if (t.type == "tv") "Seriál" else "Film", t.year).filter { it.isNotEmpty() }.joinToString(" · "),
-                    overview = if (wide) t.overview else "", progress = null, wide = wide, side = side,
+                    overview = t.overview, progress = null, wide = wide, side = side,
                     onAccount = if (wide) null else onAccount,
                 ) {
                     AmberButton("Otevřít", false, (if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first)) { onChart(t) }
@@ -135,7 +137,7 @@ fun HomeTab(
             }
         }
         if (vm.watching.isNotEmpty()) item(key = "rozkoukane") {
-            HomeRow("Rozkoukané", side, action = "Upravit", onAction = { showAll = true }, action2 = "Historie", onAction2 = { vm.tab = TAB_HISTORY }) {
+            HomeRow("Rozkoukané", side, above = if (wide) (conf.screenHeightDp * 0.53f).coerceIn(230f, 420f).dp else null, action = "Upravit", onAction = { showAll = true }, action2 = "Historie", onAction2 = { vm.tab = TAB_HISTORY }) {
                 items(vm.watching.take(15), key = { it.key }) { w ->
                     WideCard(
                         image = vm.art[w.key]?.backdrop.orEmpty().ifEmpty { w.img }, title = vm.art[w.key]?.title.orEmpty().ifEmpty { w.showTitle }, sub = watchLine(w),
@@ -189,8 +191,11 @@ private fun Hero(
 ) {
     val cs = MaterialTheme.colorScheme
     val screenH = LocalConfiguration.current.screenHeightDp
-    val h = if (wide) (screenH * 0.56f).coerceIn(230f, 420f).dp else 400.dp
-    Box(Modifier.fillMaxWidth().height(h)) {
+    var full by remember(title) { mutableStateOf(false) }
+    var cut by remember(overview) { mutableStateOf(false) }
+    if (full) OverviewDialog(title, overview) { full = false }
+    val h = if (wide) (screenH * 0.53f).coerceIn(230f, 420f).dp else 400.dp
+    Box(Modifier.fillMaxWidth().height(h).then(if (wide) Modifier.keepInView() else Modifier)) {
         Backdrop(image, wide, Modifier.matchParentSize())
         if (onAccount != null) Row(
             Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 6.dp),
@@ -201,7 +206,7 @@ private fun Hero(
         }
         Column(
             Modifier.align(Alignment.BottomStart).padding(horizontal = side).padding(bottom = 6.dp)
-                .then(if (wide) Modifier.widthIn(max = 520.dp) else Modifier.fillMaxWidth()),
+                .then(if (wide) Modifier.widthIn(max = 640.dp) else Modifier.fillMaxWidth()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -209,13 +214,38 @@ private fun Hero(
                 maxLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onBackground,
             )
             if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = cs.onBackground)
-            if (overview.isNotEmpty() && screenH > 480) {
-                Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis, color = cs.onSurfaceVariant)
-            }
+            if (overview.isNotEmpty() && screenH > 480) Text(
+                overview, style = MaterialTheme.typography.bodyMedium, maxLines = if (wide) 3 else 2, overflow = TextOverflow.Ellipsis, color = cs.onSurfaceVariant,
+                onTextLayout = { if (it.hasVisualOverflow) cut = true },
+                modifier = if (wide) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).clickable { full = true },
+            )
             progress?.let { Progress(it) }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = buttons)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                buttons()
+                if (wide && cut) PlainButton("Celý popis") { full = true }
+            }
         }
     }
+}
+
+/**
+ * Při pohybu ovladačem se do obrazu dostane celý tento blok (a případně i to, co je nad ním), ne jen vybrané tlačítko.
+ * Bez toho si televize odrolovala tak, že horní část s názvem filmu zmizela.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.keepInView(above: Dp = 0.dp): Modifier {
+    val up = with(androidx.compose.ui.platform.LocalDensity.current) { above.toPx() }
+    val size = remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    val responder = remember(up) {
+        object : androidx.compose.foundation.relocation.BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: androidx.compose.ui.geometry.Rect) =
+                androidx.compose.ui.geometry.Rect(0f, -up, size.value.width, size.value.height)
+            override suspend fun bringChildIntoView(localRect: () -> androidx.compose.ui.geometry.Rect?) = Unit
+        }
+    }
+    return this.onSizeChanged { size.value = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
+        .bringIntoViewResponder(responder)
 }
 
 /** Velký obrázek, který dole (a na šířku vlevo) přechází do pozadí, aby byl text čitelný. */
@@ -264,10 +294,10 @@ fun PlainButton(label: String, modifier: Modifier = Modifier, onClick: () -> Uni
 
 @Composable
 private fun HomeRow(
-    title: String, side: Dp, action: String? = null, onAction: () -> Unit = {}, action2: String? = null, onAction2: () -> Unit = {},
+    title: String, side: Dp, above: Dp? = null, action: String? = null, onAction: () -> Unit = {}, action2: String? = null, onAction2: () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Column(Modifier.padding(top = 18.dp)) {
+    Column((if (above != null) Modifier.keepInView(above) else Modifier).padding(top = if (above != null) 8.dp else 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (action2 != null) TextButton(onClick = onAction2) { Text(action2) }

@@ -36,6 +36,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -67,16 +76,47 @@ fun FocusFirst(target: FocusRequester, vararg keys: Any?) {
     }
 }
 
-/** Popis, který se klepnutím rozbalí. */
+/** Zkrácený popis; když se nevejde, klepnutí (OK na ovladači) ukáže celý. */
 @Composable
 fun Overview(text: String, lines: Int = 3) {
     if (text.isEmpty()) return
-    var all by remember { mutableStateOf(false) }
-    Text(
-        text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = if (all) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { all = !all },
-    )
+    val cs = MaterialTheme.colorScheme
+    var full by remember { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
+    Column(Modifier.clip(RoundedCornerShape(6.dp)).then(if (cut) Modifier.clickable { full = true } else Modifier)) {
+        Text(
+            text, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (it.hasVisualOverflow) cut = true },
+        )
+        if (cut) Text("Celý popis", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = cs.primary, modifier = Modifier.padding(top = 2.dp))
+    }
+    if (full) OverviewDialog("Popis", text) { full = false }
+}
+
+/** Celý popis v okně. Dlouhý text se na televizi posouvá šipkami, zavře se OK nebo Zpět. */
+@Composable
+fun OverviewDialog(title: String, text: String, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val first = remember { FocusRequester() }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(18.dp), color = cs.surfaceContainerHigh,
+            modifier = Modifier.padding(24.dp).widthIn(max = 680.dp).onPreviewKeyEvent { e ->
+                val down = e.key == Key.DirectionDown
+                if (e.type != KeyEventType.KeyDown || (!down && e.key != Key.DirectionUp)) false
+                else { scope.launch { scroll.animateScrollBy(if (down) 260f else -260f) }; true }
+            },
+        ) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(title, fontFamily = Wide, fontSize = 24.sp, lineHeight = 28.sp)
+                Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f, fill = false).verticalScroll(scroll))
+                PlainButton("Zavřít", Modifier.focusRequester(first), onClick = onClose)
+            }
+        }
+        FocusFirst(first, Unit)
+    }
 }
 
 /** Další možnosti titulu: hledání mimo tuto stránku. */

@@ -82,7 +82,13 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES))
             .build()
+
+        private const val SEARCH_TTL = 10 * 60_000L
+        private val searches = object : LinkedHashMap<String, Pair<Long, SearchResult>>(64, 0.75f, true) {
+            override fun removeEldestEntry(e: Map.Entry<String, Pair<Long, SearchResult>>) = size > 150
+        }
 
         private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
         fun md5(s: String) = hex(MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)))
@@ -160,7 +166,16 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
     }
 
     // ---------- hledání a přehrávání ----------
+    /** Stejný dotaz do deseti minut se neopakuje (stránka titulu, další díl, dostupnost). Prázdné odpovědi se nepamatují. */
     fun search(what: String, category: String, sort: String, limit: Int, offset: Int): SearchResult {
+        val key = listOf(token, NameParser.stripDiacritics(what).lowercase().trim(), category, sort, limit, offset).joinToString("|")
+        synchronized(searches) { searches[key] }?.let { (at, r) -> if (System.currentTimeMillis() - at < SEARCH_TTL) return r }
+        val r = searchNow(what, category, sort, limit, offset)
+        if (r.files.isNotEmpty()) synchronized(searches) { searches[key] = System.currentTimeMillis() to r }
+        return r
+    }
+
+    private fun searchNow(what: String, category: String, sort: String, limit: Int, offset: Int): SearchResult {
         val root = call(
             "search", mapOf(
                 "what" to what,

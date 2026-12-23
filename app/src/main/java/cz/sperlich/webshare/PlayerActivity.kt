@@ -64,6 +64,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -184,7 +185,7 @@ class PlayerActivity : ComponentActivity() {
     /** Průběžné ukládání pozice (Pokračovat ve sledování) – i když se appka zavře nečekaně. */
     private val autoSave: Runnable = object : Runnable {
         override fun run() {
-            if (player?.isPlaying == true) savePosition()
+            if (player?.isPlaying == true) { savePosition(); lookAhead() }
             if (!isFinishing) ui.postDelayed(this, 15_000)
         }
     }
@@ -860,7 +861,7 @@ class PlayerActivity : ComponentActivity() {
         val api = WebshareApi(store.token, store.deviceUuid)
         flash("Hledám další díl…")
         lifecycleScope.launch {
-            val next = withContext(Dispatchers.IO) { NextEpisode.find(api, name, store.showAdult) }
+            val next = findNext(api, name, store.showAdult)
             if (isFinishing || ident != endedIdent || player?.playbackState != Player.STATE_ENDED) return@launch
             if (next == null) {
                 flash("Další díl jsem na Webshare nenašel")
@@ -871,6 +872,28 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Další díl vyhledaný předem (jméno přehrávaného souboru → výsledek), aby na konci dílu nebylo čekání. */
+    private var ahead: Pair<String, kotlinx.coroutines.Deferred<Item?>>? = null
+
+    private suspend fun findNext(api: WebshareApi, name: String, adult: Boolean): Item? {
+        ahead?.takeIf { it.first == name }?.let { (_, d) ->
+            ahead = null
+            d.await()?.let { return it }
+        }
+        return withContext(Dispatchers.IO) { NextEpisode.find(api, name, adult) }
+    }
+
+    /** Dvě minuty před koncem dílu. */
+    private fun lookAhead() {
+        val p = player ?: return
+        val name = intent.getStringExtra(EXTRA_NAME) ?: return
+        if (ahead?.first == name || isAudio || NextMode.get(this) == NextMode.OFF || NameParser.episode(name) == null) return
+        if (p.duration <= 0 || p.duration - p.currentPosition > 120_000) return
+        val store = Storage(this)
+        val api = WebshareApi(store.token, store.deviceUuid)
+        ahead = name to lifecycleScope.async(Dispatchers.IO) { try { NextEpisode.find(api, name, store.showAdult) } catch (e: WebshareException) { null } }
+    }
+
     /** Tlačítko „Další díl“: přejde hned, bez čekání na konec. */
     private fun playNextNow() {
         val name = intent.getStringExtra(EXTRA_NAME) ?: return
@@ -879,7 +902,7 @@ class PlayerActivity : ComponentActivity() {
         val api = WebshareApi(store.token, store.deviceUuid)
         flash("Hledám další díl…")
         lifecycleScope.launch {
-            val next = withContext(Dispatchers.IO) { NextEpisode.find(api, name, store.showAdult) }
+            val next = findNext(api, name, store.showAdult)
             if (isFinishing || ident != from) return@launch
             if (next == null) flash("Další díl jsem na Webshare nenašel")
             else {
