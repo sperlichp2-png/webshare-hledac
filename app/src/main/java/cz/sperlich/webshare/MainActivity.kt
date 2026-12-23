@@ -306,7 +306,6 @@ fun App(vm: MainViewModel) {
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var detail by vm::detail
-    var chartDetail by vm::chartDetail
     var versions by vm::versionsReq
     var seriesReq by vm::seriesReq
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -368,6 +367,14 @@ fun App(vm: MainViewModel) {
     }
     BackHandler(enabled = vm.tab != TAB_HOME) { vm.tab = TAB_HOME }
 
+    // Film nebo seriál z plakátu: rovnou se hledá na Webshare, žádný mezikrok.
+    val openChart: (TmdbItem) -> Unit = { t ->
+        if (t.type == "tv") seriesReq = SeriesRequest(t.title, null, t.title, t.id, t)
+        else versions = VersionsRequest(
+            t.title + if (t.year.isNotEmpty()) " (${t.year})" else "", null, t.title, series = false,
+            tmdbId = t.id, titles = listOf(t.title, t.original), year = t.year, info = t,
+        )
+    }
     val openTitle: (FavTitle) -> Unit = { t ->
         if (t.series) seriesReq = SeriesRequest(t.title, null, t.query, t.tmdbId)
         else versions = VersionsRequest(
@@ -386,10 +393,10 @@ fun App(vm: MainViewModel) {
                     g.items, null, g.items.any { it.isSeries },
                 )
             }
-            1 -> ChartsScreen(vm) { chartDetail = it }
+            1 -> ChartsScreen(vm) { openChart(it) }
             TAB_HOME -> HomeTab(
                 vm, onAccount = { vm.accountPage = null; vm.tab = TAB_ACCOUNT }, onSeries = { seriesReq = it }, onVersions = { versions = it },
-                onChart = { chartDetail = it }, onTitle = openTitle, onOpen = { detail = it },
+                onChart = openChart, onTitle = openTitle, onOpen = { detail = it },
             )
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
@@ -448,11 +455,6 @@ fun App(vm: MainViewModel) {
                 Box(Modifier.weight(1f)) { content() }
             }
         }
-    }
-    chartDetail?.let {
-        ChartDetailSheet(vm, it, onFind = { r ->
-            if (r.series && r.query != null) seriesReq = SeriesRequest(r.title, null, r.query, r.tmdbId) else versions = r
-        }) { chartDetail = null }
     }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
@@ -734,6 +736,9 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
     }
     LaunchedEffect(nearEnd, visible.size) { if (nearEnd) vm.loadMore() }
 
+    val firstResult = remember { FocusRequester() }
+    val anyResult = vm.tvMatches.isNotEmpty() || visible.isNotEmpty()
+    if (anyResult) FocusFirst(firstResult, vm.searchedQuery)
     if (vm.items.isEmpty() && vm.loading) {
         SkeletonList()
         return
@@ -751,7 +756,7 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
                 FilledTonalButton(
                     onClick = { vm.openShow = SeriesRequest(t.title, null, t.title, t.id) },
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.fillMaxWidth().then(if (t == vm.tvMatches.first()) Modifier.focusRequester(firstResult) else Modifier).focusRing(RoundedCornerShape(16.dp)),
                 ) {
                     Text(
                         "📺 Seriál: ${t.title}" + (if (t.year.isNotEmpty()) " (${t.year})" else "") + " – série a díly ›",
@@ -783,7 +788,7 @@ fun Results(vm: MainViewModel, onOpen: (Item) -> Unit, onOpenGroup: (TitleGroup)
         }
         if (groupList != null) {
             items(groupList, key = { "g_" + it.key }) { g ->
-                Box(Modifier.animateItem()) { GroupCard(g) { onOpenGroup(g) } }
+                Box(Modifier.animateItem().then(if (vm.tvMatches.isEmpty() && g == groupList.first()) Modifier.focusRequester(firstResult) else Modifier)) { GroupCard(g) { onOpenGroup(g) } }
             }
         } else {
             items(visible, key = { it.f.ident }) { item ->
@@ -1039,6 +1044,8 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
     val cs = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
+    val playFocus = remember { FocusRequester() }
+    FocusFirst(playFocus, item.f.ident)
     var castMedia by remember { mutableStateOf<CastMedia?>(null) }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val fav = vm.isFavorite(item.f.ident)
@@ -1143,7 +1150,6 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
             Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(item.f.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             ItemTags(item, showQuality = true)
-            if (item.isVideo) WatchedToggle(listOf(item))
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoTile("Velikost", humanSize(item.f.size))
@@ -1178,8 +1184,8 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
             val enabled = !busy && !item.f.password
             if (item.isVideo || item.isAudio) {
                 Button(
-                    onClick = { act("play") }, enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    onClick = { act("play") }, enabled = !item.f.password,
+                    modifier = Modifier.fillMaxWidth().focusRequester(playFocus).height(56.dp),
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
@@ -1215,6 +1221,7 @@ fun DetailSheet(vm: MainViewModel, item: Item, onPlayed: () -> Unit = {}, onClos
                 }
             }
             FavoriteButton(vm, item.f)
+            if (item.isVideo) WatchedToggle(listOf(item), Modifier.fillMaxWidth())
         }
     }
     castMedia?.let { m -> CastPicker(m) { castMedia = null } }

@@ -151,6 +151,28 @@ class NahledTest {
         assertEquals(listOf("Dnes", "Včera", "Neděle 20. 12."), listOf(0L, 1L, 3L).map { dayLabel(d.minusDays(it), d) })
     }
 
+    @Composable
+    private fun Film(v: MainViewModel, onPlay: (Item, Boolean) -> Unit = { _, _ -> }) {
+        val i = TmdbItem(9, "movie", "Noční vlak", "Night Train", "2024", "Průvodčí najde v posledním vagonu kufr, který nikomu nepatří. Do další stanice zbývá hodina a vlak nikde nestaví.", "", "", 7.8, 900, listOf("Thriller", "Drama"))
+        val l = listOf("Nocni.vlak.2024.1080p.CZ.dabing.mkv", "Nocni.vlak.2024.720p.CZ.dabing.mkv", "Night.Train.2024.2160p.EN.mkv").mapIndexed { n, f -> Version(Item.of(file("v$n", f)), null) }
+        MoviePage(v, "Noční vlak", i, false, "Noční vlak", l, null, 3, 3, null, FavTitle(false, "Noční vlak", "Noční vlak"), {}, onPlay, {})
+    }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun filmTelefon() { val v = vm(); shot("d-film-telefon") { Film(v) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun filmTv() {
+        val v = vm()
+        var hraje: String? = null
+        // Bez jediné šipky: první OK musí pustit nejlepší verzi, ne oblíbené ani viděno.
+        tvShot("e-film-tv", emptyList()) { Film(v) { i, _ -> hraje = i.f.ident } }
+        rule.runOnUiThread {
+            val d = rule.activity.window.decorView
+            d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, 23))
+            d.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, 23))
+        }
+        rule.waitForIdle()
+        assertEquals("v0", hraje)
+        assertTrue(FavTitles.read(app).isEmpty() && Watched.raw(app).isEmpty())
+    }
+
     private fun stranka(name: String, p: Page) { val v = vm(); v.accountPage = p; shot(name) { AccountScreen(v) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetTelevize() = stranka("a-ucet-televize", Page.TELEVIZE)
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun ucetHistorie() = stranka("b-ucet-historie", Page.HISTORIE)

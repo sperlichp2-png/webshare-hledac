@@ -120,7 +120,7 @@ fun SeriesPage(
     titleChoices: List<Triple<String, String, Boolean>>, onTitleChoice: (String) -> Unit,
     fav: FavTitle?, goOnLabel: String?, starting: Boolean, onGoOn: () -> Unit,
     seasons: Map<Int, Triple<List<Item>, java.util.SortedMap<Int, List<Item>>, Int>>, current: Int?, onSeason: (Int) -> Unit,
-    filling: Boolean, epInfo: Map<Int, Pair<String, String>>, watch: Watch?, onClose: () -> Unit,
+    vm: MainViewModel? = null, info: TmdbItem? = null, filling: Boolean, epInfo: Map<Int, Pair<String, String>>, watch: Watch?, onClose: () -> Unit,
     onPack: (List<Item>) -> Unit, onEpisode: (Int, List<Item>) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -132,8 +132,12 @@ fun SeriesPage(
     val packs = data?.first.orEmpty()
     val episodes: Map<Int, List<Item>> = data?.second.orEmpty()
     val first = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(goOnLabel != null, isTv) {
-        if (isTv && goOnLabel != null) try { first.requestFocus() } catch (e: Exception) { /* zatím není vidět */ }
+    FocusFirst(first, goOnLabel != null)
+    val more: @Composable () -> Unit = {
+        Column {
+            Overview(info?.overview.orEmpty().ifEmpty { show?.overview.orEmpty() })
+            if (vm != null) SearchLinks(vm, name, info?.original.orEmpty(), true)
+        }
     }
     val meta = listOfNotNull(
         show?.seasons?.size?.takeIf { it > 0 }?.let { "$it ${seasonsWord(it)}" },
@@ -189,6 +193,7 @@ fun SeriesPage(
                 SeasonButton(if (sn == 0) "Ostatní" else "$sn. série", note(sn), sn == current, Modifier.fillMaxWidth()) { onSeason(sn) }
             }
             item { reset() }
+            item { more() }
         }
         Column(Modifier.weight(1f)) {
             choices()
@@ -219,6 +224,7 @@ fun SeriesPage(
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 goOn()
                 fav?.let { FavTitleButton(it) }
+                more()
                 choices()
             }
         }

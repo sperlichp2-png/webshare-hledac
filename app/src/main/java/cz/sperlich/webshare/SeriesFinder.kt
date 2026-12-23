@@ -23,6 +23,7 @@ object SeriesFinder {
         val poster: String = "",
         val backdrop: String = "",
         val rating: Double = 0.0,
+        val overview: String = "",
     )
 
     private val filled = ConcurrentHashMap<String, Long>()
@@ -97,7 +98,7 @@ object SeriesFinder {
             .filter { it.isVideo && !NameParser.isTrailer(it.f.name, it.f.size) }
             .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
         if (added.isEmpty()) return latest
-        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster, latest.backdrop, latest.rating)
+        val out = Show(latest.id, latest.title, latest.titles, latest.seasons, latest.items + added, latest.poster, latest.backdrop, latest.rating, latest.overview)
         cache[latest.id]?.let { (ts, _) -> cache[latest.id] = ts to out }
         return out
     }
@@ -146,7 +147,7 @@ object SeriesFinder {
                 .filter { it.isVideo && it.isSeries && !NameParser.isTrailer(it.f.name, it.f.size) }
                 .filter { vm.showAdult || !NameParser.looksAdult(it.f.name) }
             if (items.isEmpty()) return null
-            val show = Show(id, info.title, titles, info.seasons, items, info.poster, info.backdrop, info.rating)
+            val show = Show(id, info.title, titles, info.seasons, items, info.poster, info.backdrop, info.rating, info.overview)
             if (!failed) cache[id] = System.currentTimeMillis() to show
             show
         } catch (e: TmdbException) {

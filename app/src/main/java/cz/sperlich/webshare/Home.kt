@@ -107,9 +107,7 @@ fun HomeTab(
 
     val hero = vm.watching.firstOrNull { it.key == focusedKey } ?: vm.watching.firstOrNull()
     val first = remember { FocusRequester() }
-    LaunchedEffect(isTv, hero != null) {
-        if (isTv && hero != null) try { first.requestFocus() } catch (e: Exception) { /* ještě není na obrazovce */ }
-    }
+    FocusFirst(first, hero != null || vm.homePopular.isNotEmpty())
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item(key = "hero") {
@@ -139,7 +137,7 @@ fun HomeTab(
                     overview = if (wide) t.overview else "", progress = null, wide = wide, side = side,
                     onAccount = if (wide) null else onAccount,
                 ) {
-                    AmberButton("Najít verze", false, if (wide) Modifier.width(210.dp) else Modifier.weight(1f)) { onChart(t) }
+                    AmberButton("Otevřít", false, (if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first)) { onChart(t) }
                 } else Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("PvS Cinema", style = MaterialTheme.typography.titleLarge, fontFamily = Wide, modifier = Modifier.weight(1f))
                     if (!wide) IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
@@ -253,14 +251,14 @@ fun Progress(value: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun AmberButton(label: String, busy: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun AmberButton(label: String, busy: Boolean, modifier: Modifier = Modifier, icon: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp),
         modifier = modifier.height(50.dp),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-        else Icon(Icons.Filled.PlayArrow, null)
-        Spacer(Modifier.width(6.dp))
+        else if (icon) Icon(Icons.Filled.PlayArrow, null)
+        if (icon || busy) Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

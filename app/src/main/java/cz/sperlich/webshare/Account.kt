@@ -51,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalConfiguration
@@ -280,11 +282,13 @@ private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bod
 private fun ConfirmButton(label: String, question: String, detail: String, onYes: () -> Unit) {
     var ask by remember { mutableStateOf(false) }
     PlainButton(label, Modifier.fillMaxWidth()) { ask = true }
+    val safe = remember { FocusRequester() }
+    if (ask) FocusFirst(safe, Unit)
     if (ask) AlertDialog(
         modifier = Modifier.tvFocusFrame(), onDismissRequest = { ask = false },
         title = { Text(question) }, text = { Text(detail) },
         confirmButton = { TextButton(onClick = { ask = false; onYes() }) { Text(label, color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { ask = false }) { Text("Zrušit") } },
+        dismissButton = { TextButton(onClick = { ask = false }, modifier = Modifier.focusRequester(safe)) { Text("Zrušit") } },
     )
 }
 
@@ -359,7 +363,7 @@ private fun TvPage(vm: MainViewModel) {
     }
     if (!paired) {
         Note("Spárování stačí udělat jednou. Televize ukáže kód a ty ho opíšeš do telefonu.")
-        AmberButton("Spárovat s televizí", busy == "par", Modifier.fillMaxWidth(), onClick = pair)
+        AmberButton("Spárovat s televizí", busy == "par", Modifier.fillMaxWidth(), icon = false, onClick = pair)
     } else Note("Spárováno" + TvDiscovery.savedName(ctx).let { if (it.isEmpty()) "." else " s televizí $it." })
     ShareSwitch(ctx)
     Heading("Poslat do televize")
@@ -425,7 +429,7 @@ private fun UpdatePage() {
         }
     }
     val label = if (Updater.checking) "Kontroluji…" else if (Updater.downloading) "Stahuji…" else if (Updater.newVersion != null) "Aktualizovat" else "Zkontrolovat aktualizaci"
-    if (Updater.newVersion != null) AmberButton(label, Updater.downloading, Modifier.fillMaxWidth(), onClick = update)
+    if (Updater.newVersion != null) AmberButton(label, Updater.downloading, Modifier.fillMaxWidth(), icon = false, onClick = update)
     else PlainButton(label, Modifier.fillMaxWidth(), onClick = update)
     if (!isTvDevice(ctx)) PlainButton(if (tvBusy) "Posílám…" else "Aktualizovat i televizi", Modifier.fillMaxWidth()) {
         if (!tvBusy) {
