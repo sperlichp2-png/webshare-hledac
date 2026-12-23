@@ -19,7 +19,8 @@ object Sync {
     private const val SEEN = "vid"
     private const val WAT = "wat"
     private const val HIS = "his"
-    private val KINDS = listOf(FAV, TIT, DIR, SEEN, WAT, HIS)
+    private const val HLI = "hli"
+    private val KINDS = listOf(FAV, TIT, DIR, SEEN, WAT, HIS, HLI)
     private const val KEEP_DELETED = 90L * 24 * 3600 * 1000
 
     /** Po převzetí změn se zvýší, obrazovky si znovu načtou seznamy. */
@@ -40,6 +41,7 @@ object Sync {
         return mapOf(
             FAV to st.favorites().filter { !adult(it) }.associate { it.ident to Storage.favJson(it).toString() },
             TIT to FavTitles.read(ctx).filter { !it.adult }.associate { it.key to FavTitles.json(it).toString() },
+            HLI to Hlidac.read(ctx).associate { it.key to FavTitles.json(it).toString() },
             DIR to st.folders().associateWith { it },
             SEEN to Watched.raw(ctx).associateWith { "1" },
             HIS to WatchHistory.read(ctx).associate { it.ident to WatchStore.json(it).toString() },
@@ -48,7 +50,7 @@ object Sync {
     }
 
     private fun load(ctx: Context): MutableMap<String, MutableMap<String, Entry>> = parse(
-        try { JSONObject(prefs(ctx).getString("stav", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        try { JSONObject(prefs(ctx).getString(Profile.key(ctx, "stav"), "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
     )
 
     private fun parse(o: JSONObject): MutableMap<String, MutableMap<String, Entry>> {
@@ -85,19 +87,27 @@ object Sync {
     }
 
     private fun store(ctx: Context, s: Map<String, Map<String, Entry>>) {
-        prefs(ctx).edit().putString("stav", dump(s).toString()).apply()
+        prefs(ctx).edit().putString(Profile.key(ctx, "stav"), dump(s).toString()).apply()
     }
 
+    /** Oba profily; dětský je zvlášť pod „deti“, takže mu starší verze appky nerozumí a nic si nesmíchá. */
     @Synchronized
-    fun export(ctx: Context): JSONObject {
+    fun export(ctx: Context): JSONObject =
+        exportOne(Profile.fix(ctx, Profile.DOSPELI)).put("deti", exportOne(Profile.fix(ctx, Profile.DETI)))
+
+    @Synchronized
+    fun merge(ctx: Context, remote: JSONObject): JSONObject =
+        mergeOne(Profile.fix(ctx, Profile.DOSPELI), remote)
+            .put("deti", mergeOne(Profile.fix(ctx, Profile.DETI), remote.optJSONObject("deti") ?: JSONObject()))
+
+    private fun exportOne(ctx: Context): JSONObject {
         val s = refresh(ctx)
         store(ctx, s)
         return dump(s)
     }
 
     /** Převezme stav z druhého zařízení. Vrací výsledný stav. */
-    @Synchronized
-    fun merge(ctx: Context, remote: JSONObject): JSONObject {
+    private fun mergeOne(ctx: Context, remote: JSONObject): JSONObject {
         val s = refresh(ctx)
         val other = parse(remote)
         val limit = System.currentTimeMillis() + 60_000 // hodiny druhého zařízení můžou jít napřed
@@ -143,12 +153,13 @@ object Sync {
             val (hidden, normal) = FavTitles.read(ctx).partition { it.adult }
             FavTitles.save(ctx, ordered(normal, s.getValue(TIT), { it.key }) { v -> obj(v)?.let { FavTitles.of(it) } } + hidden)
         }
+        if (HLI in kinds) Hlidac.save(ctx, ordered(Hlidac.read(ctx), s.getValue(HLI), { it.key }) { v -> obj(v)?.let { FavTitles.of(it) } })
         if (SEEN in kinds) Watched.replace(ctx, s.getValue(SEEN).filterValues { it.v != null }.keys.toSet())
         if (HIS in kinds) WatchHistory.save(ctx, s.getValue(HIS).values.mapNotNull { it.v }.mapNotNull { obj(it) }.map { WatchStore.of(it) })
         if (WAT in kinds) {
             val list = s.getValue(WAT).values.mapNotNull { it.v }.mapNotNull { obj(it) }.map { WatchStore.of(it) }.sortedByDescending { it.time }
             WatchStore.save(ctx, list)
-            val pos = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
+            val pos = Profile.positions(ctx).edit()
             list.forEach { w -> if (w.done) pos.remove(w.ident) else if (w.pos > 0) pos.putLong(w.ident, w.pos) }
             pos.apply()
         }

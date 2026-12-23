@@ -95,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TYPE = "type"
         const val EXTRA_SIZE = "size"
         const val EXTRA_ADULT = "adult"
+        const val EXTRA_PROFILE = "profil"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f, "Extra" to 2.0f)
         private val ROTATIONS = listOf(
@@ -160,7 +161,9 @@ class PlayerActivity : ComponentActivity() {
     private var mediaUrl = ""
 
     private val prefs by lazy { getSharedPreferences("prehravac", MODE_PRIVATE) }
-    private val positions by lazy { getSharedPreferences("pozice", MODE_PRIVATE) }
+    /** Zapisuje se do profilu, který video pustil, i kdyby se mezitím přepnul. */
+    private val own by lazy { Profile.fix(this, if (intent.hasExtra(EXTRA_PROFILE)) Profile.of(intent.getStringExtra(EXTRA_PROFILE)) else Profile.current(this)) }
+    private val positions by lazy { Profile.positions(own) }
     private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
     private val ui = Handler(Looper.getMainLooper())
     private val hideSliders = Runnable {
@@ -895,7 +898,7 @@ class PlayerActivity : ComponentActivity() {
             if (r == null) return@launch rescueFailed(error, pos)
             val (item, link) = r
             if (item.f.ident != from) {
-                WatchStore.remove(this@PlayerActivity, from)
+                WatchStore.remove(own, from)
                 switchTo(item, link, title, pos)
                 flash("Pouštím jinou verzi: " + listOf(item.lang, item.quality).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { item.title })
             } else {
@@ -930,7 +933,7 @@ class PlayerActivity : ComponentActivity() {
     private fun switchTo(item: Item, link: String, newTitle: String, pos: Long) {
         val p = player ?: return
         val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
-        setIntent(playerIntent(this, item, link, newTitle, adultPlay).putExtra(EXTRA_TV, wasTv))
+        setIntent(playerIntent(own, item, link, newTitle, adultPlay).putExtra(EXTRA_TV, wasTv))
         mediaUrl = link
         ident = item.f.ident
         title = newTitle
@@ -1610,7 +1613,7 @@ class PlayerActivity : ComponentActivity() {
     // ---------------- životní cyklus ----------------
     private fun markWatched() {
         if (isAudio || intent.getBooleanExtra(EXTRA_ADULT, false)) return
-        Watched.mark(this, ident, intent.getStringExtra(EXTRA_NAME) ?: title)
+        Watched.mark(own, ident, intent.getStringExtra(EXTRA_NAME) ?: title)
     }
 
     private fun currentWatch(pos: Long, dur: Long) = Watch(
@@ -1620,8 +1623,8 @@ class PlayerActivity : ComponentActivity() {
     )
 
     private fun finishWatch() {
-        if (isAudio || intent.getBooleanExtra(EXTRA_ADULT, false)) WatchStore.remove(this, ident)
-        else WatchStore.finish(this, currentWatch(0L, 0L))
+        if (isAudio || intent.getBooleanExtra(EXTRA_ADULT, false)) WatchStore.remove(own, ident)
+        else WatchStore.finish(own, currentWatch(0L, 0L))
     }
 
     private fun savePosition() {
@@ -1637,11 +1640,11 @@ class PlayerActivity : ComponentActivity() {
         // Pokračovat v přehrávání (bez obsahu pro dospělé a bez hudby).
         val adult = intent.getBooleanExtra(EXTRA_ADULT, false)
         if (unfinished && !adult && !isAudio) {
-            WatchStore.upsert(this, currentWatch(pos, if (dur > 0) dur else 0L))
+            WatchStore.upsert(own, currentWatch(pos, if (dur > 0) dur else 0L))
         } else if (watchFinished(pos, dur)) {
             finishWatch()
         } else if (!unfinished) {
-            WatchStore.remove(this, ident)
+            WatchStore.remove(own, ident)
         }
     }
 

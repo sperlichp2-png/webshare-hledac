@@ -43,7 +43,7 @@ fun AdultSwitch(vm: MainViewModel) {
 }
 
 @Composable
-private fun PinDialog(mode: String, store: Storage, onClose: () -> Unit, onDone: (unlock: Boolean) -> Unit) {
+fun PinDialog(mode: String, store: Storage, onClose: () -> Unit, title: String? = null, onDone: (unlock: Boolean) -> Unit) {
     var old by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
@@ -92,7 +92,7 @@ private fun PinDialog(mode: String, store: Storage, onClose: () -> Unit, onDone:
     AlertDialog(
         modifier = Modifier.tvFocusFrame(),
         onDismissRequest = onClose,
-        title = { Text(if (mode == "zadat") "Zadej PIN" else if (mode == "nastavit") "Zvol si PIN pro 18+" else "Změnit PIN") },
+        title = { Text(title ?: if (mode == "zadat") "Zadej PIN" else if (mode == "nastavit") "Zvol si PIN pro 18+" else "Změnit PIN") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (mode == "zmenit") field(old, "Současný PIN") { old = it }
@@ -101,7 +101,7 @@ private fun PinDialog(mode: String, store: Storage, onClose: () -> Unit, onDone:
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { ok() }) { Text(if (mode == "zadat") "Odemknout" else "Uložit") } },
+        confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { ok() }) { Text(if (mode == "zadat") (if (title != null) "Potvrdit" else "Odemknout") else "Uložit") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Zrušit") } },
     )
 }

@@ -235,6 +235,13 @@ class Tmdb(private val key: String) {
             "kids" -> "discover/$kind" to mapOf(
                 "sort_by" to "popularity.desc", "with_genres" to if (m) "16|10751" else "16|10762",
             )
+            // Přísnější výběr pro dětský profil: jen rodinné animované s hodnocením do PG a seriály z kategorie Pro děti.
+            "deti_filmy" -> "discover/movie" to mapOf(
+                "sort_by" to "popularity.desc", "with_genres" to "16,10751", "certification_country" to "US", "certification.lte" to "PG", "vote_count.gte" to "50",
+            )
+            "deti_serialy" -> "discover/tv" to mapOf(
+                "sort_by" to "popularity.desc", "with_genres" to "10762", "without_genres" to "18,80,9648,10768", "vote_count.gte" to "5",
+            )
             "genre" -> "discover/$kind" to mapOf(
                 "sort_by" to "popularity.desc", "with_genres" to genre.toString(), "vote_count.gte" to "20",
             )

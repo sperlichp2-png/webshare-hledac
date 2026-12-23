@@ -45,6 +45,7 @@ const val TAB_FILES = 3
 const val TAB_ACCOUNT = 4
 const val TAB_HOME = 5
 const val TAB_HISTORY = 6
+const val TAB_WATCHING = 7
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
@@ -177,6 +178,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         watching.addAll(WatchStore.list(getApplication()))
     }
 
+    // ---------- profily ----------
+    var kidsAsk by mutableStateOf(false)
+    /** Rovnou pustit rozkoukaný titul (plocha televize, dětský profil). */
+    var playNow by mutableStateOf<Pair<Watch, Profile>?>(null)
+
+    fun switchProfile(p: Profile) {
+        kidsAsk = false
+        resume = null
+        accountPage = null
+        setAdultVisible(false)
+        clearSearch()
+        detail = null; versionsReq = null; seriesReq = null
+        Profile.set(getApplication(), p)
+        tab = TAB_HOME
+        reloadLists()
+        history.clear(); history.addAll(store.history())
+        WatchNext.update(getApplication())
+    }
+
+    val kidTales = mutableStateListOf<TmdbItem>()
+    val kidShows = mutableStateListOf<TmdbItem>()
+    val kidMovies = mutableStateListOf<TmdbItem>()
+    private var kidsJob: Job? = null
+
+    /** Řady dětského profilu. Co na Webshare není, se vůbec neukáže. */
+    fun loadKids() {
+        if (tmdbKey.isBlank() || kidsJob?.isActive == true || kidTales.size + kidShows.size + kidMovies.size > 0) return
+        val t = tmdb
+        kidsJob = viewModelScope.launch {
+            val gate = kotlinx.coroutines.sync.Semaphore(4)
+            for ((list, kind, chart) in listOf(Triple(kidTales, "movie", "pohadky"), Triple(kidShows, "tv", "deti_serialy"), Triple(kidMovies, "movie", "deti_filmy"))) launch {
+                for (page in 1..2) {
+                    val got = withContext(Dispatchers.IO) { try { t.chart(kind, chart, 0, page).first } catch (e: TmdbException) { emptyList() } }
+                        .filter { it.poster.isNotEmpty() && list.none { o -> o.id == it.id } }
+                    val ok = got.map { i ->
+                        async(Dispatchers.IO) {
+                            gate.acquire()
+                            try { countOnWebshare(i) > 0 } catch (e: WebshareException) { false } finally { gate.release() }
+                        }
+                    }
+                    got.forEachIndexed { n, i -> if (ok[n].await()) list.add(i) }
+                }
+            }
+        }
+    }
+
+    /** Filmy i seriály z TMDB podle názvu (hlídání). */
+    suspend fun findAny(text: String): List<TmdbItem> = withContext(Dispatchers.IO) {
+        try {
+            val m = tmdb.page("search/movie", mapOf("query" to text), 1, "movie").first
+            val s = tmdb.findTv(text)
+            val q = normTitle(text)
+            (m.take(12) + s.take(8)).filter { it.year.isNotEmpty() }.sortedByDescending { normTitle(it.title) == q || normTitle(it.original) == q }.take(14)
+        } catch (e: TmdbException) { emptyList() }
+    }
+
+    suspend fun isThere(t: TmdbItem): Boolean = withContext(Dispatchers.IO) {
+        try { Hlidac.isThere({ q, n, o -> api.search(q, "video", "", n, o) }, t.asFav(), listOf(t.title, t.original).distinct()) } catch (e: WebshareException) { false }
+    }
+
     val history = mutableStateListOf<String>().apply { addAll(store.history()) }
     val favorites = mutableStateListOf<WsFile>().apply { addAll(store.favorites()) }
 
@@ -227,6 +288,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Seriály z TMDB, které odpovídají hledání – nabízí se nad výsledky (jako v Kodi). */
     val tvMatches = mutableStateListOf<TmdbItem>()
     var openShow by mutableStateOf<SeriesRequest?>(null)
+    var openFav by mutableStateOf<FavTitle?>(null)
     private var tvMatchJob: kotlinx.coroutines.Job? = null
 
     private fun findShows(text: String) {
@@ -582,7 +644,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val year = NameParser.year(w.name)?.toString()
                     (if (!series && year != null) same.firstOrNull { it.year == year } else null) ?: same.firstOrNull()
                 }
-                if (found != null) art[w.key] = Art(found.poster, found.backdrop, found.overview, found.id, found.title)
+                if (found != null) {
+                    val a = Art(found.poster, found.backdrop, found.overview, found.id, found.title)
+                    art[w.key] = a
+                    ArtStore.put(getApplication(), w.key, a)
+                }
             } catch (e: TmdbException) {
                 artAsked.remove(w.key)
             }

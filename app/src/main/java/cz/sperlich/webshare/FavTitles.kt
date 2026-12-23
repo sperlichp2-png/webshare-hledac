@@ -49,7 +49,7 @@ object FavTitles {
     private const val KEY = "tituly"
     private val version = mutableIntStateOf(0) // po změně překreslí obrazovky
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("oblibene_tituly", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Profile.store(ctx, "oblibene_tituly")
 
     fun list(ctx: Context): List<FavTitle> {
         version.intValue

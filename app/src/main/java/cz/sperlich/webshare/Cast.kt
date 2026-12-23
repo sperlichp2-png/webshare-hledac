@@ -116,7 +116,7 @@ object Cast {
         val nearEnd = dur > 0 && pos > 0 && !unfinished && pos > dur / 2
         if (!nearEnd && now - lastRecord < 10_000) return
         lastRecord = now
-        val pozice = ctx.getSharedPreferences("pozice", Context.MODE_PRIVATE).edit()
+        val pozice = Profile.positions(ctx).edit()
         if (unfinished) {
             pozice.putLong(m.ident, pos).apply()
             WatchStore.upsert(
@@ -165,7 +165,7 @@ object Cast {
             val r = TvLink.call(
                 t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
                     .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
-                    .put("size", m.size).put("adult", m.adult),
+                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id),
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {

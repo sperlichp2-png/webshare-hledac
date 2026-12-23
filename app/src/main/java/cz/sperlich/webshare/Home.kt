@@ -109,7 +109,7 @@ fun HomeTab(
                     image = art?.backdrop.orEmpty().ifEmpty { hero.img },
                     title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = art?.overview.orEmpty(),
                     progress = if (hero.done) null else hero.progress, wide = wide, side = side,
-                    onAccount = if (wide) null else onAccount,
+                    onAccount = if (wide) null else onAccount, onKids = { vm.kidsAsk = true },
                 ) {
                     AmberButton(
                         if (hero.done) "Další díl" else "Pokračovat", false,
@@ -127,11 +127,12 @@ fun HomeTab(
                     image = t.backdrop, title = t.title,
                     line = listOf(if (t.type == "tv") "Seriál" else "Film", t.year).filter { it.isNotEmpty() }.joinToString(" · "),
                     overview = t.overview, progress = null, wide = wide, side = side,
-                    onAccount = if (wide) null else onAccount,
+                    onAccount = if (wide) null else onAccount, onKids = { vm.kidsAsk = true },
                 ) {
                     AmberButton("Otevřít", false, (if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first)) { onChart(t) }
                 } else Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("PvS Cinema", style = MaterialTheme.typography.titleLarge, fontFamily = Wide, modifier = Modifier.weight(1f))
+                    if (!wide) TextButton(onClick = { vm.kidsAsk = true }) { Text("🧸 Děti") }
                     if (!wide) IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
                 }
             }
@@ -144,6 +145,14 @@ fun HomeTab(
                         progress = if (w.done) null else w.progress, busy = false, width = if (wide) 220.dp else 168.dp,
                         onFocus = { focusedKey = w.key },
                     ) { play(w, Cast.connected) }
+                }
+            }
+        }
+        val news = Hlidac.news(ctx)
+        if (news.isNotEmpty()) item(key = "nove") {
+            HomeRow("Nové na Webshare", side, action = "Hlídané", onAction = { vm.tab = TAB_WATCHING }) {
+                items(news, key = { it.title.key }) { n ->
+                    PosterTile(n.title.poster, n.title.title, "🔔", false, wide, sub = n.text) { Hlidac.seen(ctx, n.title); onTitle(n.title) }
                 }
             }
         }
@@ -187,7 +196,7 @@ fun HomeTab(
 @Composable
 private fun Hero(
     image: String, title: String, line: String, overview: String, progress: Float?, wide: Boolean, side: Dp,
-    onAccount: (() -> Unit)?, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+    onAccount: (() -> Unit)?, onKids: (() -> Unit)? = null, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val screenH = LocalConfiguration.current.screenHeightDp
@@ -202,6 +211,7 @@ private fun Hero(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("PvS Cinema", style = MaterialTheme.typography.titleMedium, fontFamily = Wide, modifier = Modifier.weight(1f))
+            if (onKids != null) TextButton(onClick = onKids) { Text("🧸 Děti") }
             IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
         }
         Column(
@@ -293,7 +303,7 @@ fun PlainButton(label: String, modifier: Modifier = Modifier, onClick: () -> Uni
 }
 
 @Composable
-private fun HomeRow(
+fun HomeRow(
     title: String, side: Dp, above: Dp? = null, action: String? = null, onAction: () -> Unit = {}, action2: String? = null, onAction2: () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
@@ -308,12 +318,12 @@ private fun HomeRow(
 }
 
 @Composable
-private fun WideCard(
-    image: String, title: String, sub: String, progress: Float?, busy: Boolean, width: Dp, onFocus: () -> Unit, onClick: () -> Unit,
+fun WideCard(
+    image: String, title: String, sub: String, progress: Float?, busy: Boolean, width: Dp, onFocus: () -> Unit, modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
-        Modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() }.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        modifier.width(width).onFocusChanged { if (it.hasFocus) onFocus() }.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(Modifier.fillMaxWidth().height(width * 9 / 16).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
@@ -328,15 +338,18 @@ private fun WideCard(
 }
 
 @Composable
-fun PosterTile(poster: String, title: String, emoji: String, seen: Boolean, wide: Boolean, onClick: () -> Unit) {
+fun PosterTile(
+    poster: String, title: String, emoji: String, seen: Boolean, wide: Boolean, big: Boolean = false, sub: String = "", modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
-    val w = if (wide) 116.dp else 108.dp
-    Column(Modifier.width(w).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val w = if (big) (if (wide) 150.dp else 138.dp) else if (wide) 116.dp else 108.dp
+    Column(modifier.width(w).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().height(w * 3 / 2).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
             Text(emoji, fontSize = 30.sp)
             if (poster.isNotEmpty()) AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
             if (seen) WatchedBadge(Modifier.align(Alignment.TopEnd))
         }
-        Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = if (big) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

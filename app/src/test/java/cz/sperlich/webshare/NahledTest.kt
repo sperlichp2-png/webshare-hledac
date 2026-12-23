@@ -210,6 +210,81 @@ class NahledTest {
         assertEquals(1 to 5, NameParser.episode("Serial 1x05.mkv"))
     }
 
+    // ---------- profily, hlídání, plocha televize ----------
+    private fun kidsVm(): MainViewModel {
+        val v = vm()
+        val kids = Profile.fix(app, Profile.DETI)
+        WatchStore.save(kids, listOf(Watch("k1", "Mala.liska.S01E03.CZ.mkv", "Malá liška", "", "mkv", 1, 200_000, 600_000, 9), Watch("k2", "Kouzelny les CZ.mkv", "Kouzelný les", "", "mkv", 1, 900_000, 4_000_000, 8)))
+        FavTitles.save(kids, listOf(FavTitle(true, "Malá liška", "Malá liška", 11), FavTitle(false, "Kouzelný les", "Kouzelný les", 12)))
+        val t = { i: Int, n: String, k: String -> TmdbItem(i, k, n, n, "2024", "", "x", "", 7.5, 100, emptyList()) }
+        v.kidTales.addAll(listOf(t(21, "O hloupém ševci", "movie"), t(22, "Stříbrný klíč", "movie"), t(23, "Tři bratři", "movie")))
+        v.kidShows.addAll(listOf(t(31, "Myška Fanka", "tv"), t(32, "Traktůrek", "tv")))
+        Profile.set(app, Profile.DETI)
+        v.reloadLists()
+        return v
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun detiTv() { val v = kidsVm(); tvShot("k-deti-tv", listOf(20, 20)) { KidsHome(v, {}, {}, {}) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiTelefon() { val v = kidsVm(); shot("l-deti-telefon") { KidsHome(v, {}, {}, {}) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hlidaneTelefon() {
+        val v = vm()
+        Hlidac.save(app, listOf(FavTitle(false, "Zlatovláska", "Zlatovláska", 5, year = "1973"), FavTitle(true, "Dlouhý seriál", "Dlouhý seriál", 6, year = "1989")))
+        v.tab = TAB_WATCHING
+        shot("m-hlidane") { androidx.compose.foundation.layout.Column { MojeSwitch(v); HlidaneScreen(v) {} } }
+    }
+
+    @Test fun profilySeNemichaji() {
+        val kids = Profile.fix(app, Profile.DETI)
+        val w = { id: String -> Watch(id, "$id S01E01.mkv", id, "", "mkv", 1, 60_000, 600_000, 5) }
+        WatchStore.save(app, emptyList()); WatchHistory.save(app, emptyList())
+        WatchStore.upsert(kids, w("pohadka"))
+        assertTrue(WatchStore.list(app).isEmpty() && WatchHistory.read(app).isEmpty())
+        assertEquals(listOf("pohadka"), WatchStore.list(kids).map { it.ident })
+        Watched.mark(kids, "x", "Neco S01E01.mkv")
+        assertTrue(Watched.raw(app).isEmpty())
+        // Po přepnutí čte appka dětské seznamy, video spuštěné dřív se dál píše dospělým.
+        val adults = Profile.fix(app, Profile.DOSPELI)
+        Profile.set(app, Profile.DETI)
+        assertEquals(listOf("pohadka"), WatchStore.list(app).map { it.ident })
+        WatchStore.upsert(adults, w("film"))
+        assertEquals(listOf("pohadka"), WatchStore.list(app).map { it.ident })
+        Profile.set(app, Profile.DOSPELI)
+        assertEquals(listOf("film"), WatchStore.list(app).map { it.ident })
+        // Přesun dětem i s pozicí.
+        WatchStore.giveToKids(app, WatchStore.list(app)[0])
+        assertTrue(WatchStore.list(app).isEmpty())
+        assertEquals(60_000L, Profile.positions(kids).getLong("film", 0))
+        // Synchronizace drží profily zvlášť a starší appka bez dětí nic nesmaže.
+        val out = Sync.export(app)
+        assertFalse(out.optJSONObject("wat").toString().contains("pohadka"))
+        assertTrue(out.optJSONObject("deti").toString().contains("pohadka"))
+        Sync.merge(app, org.json.JSONObject())
+        assertEquals(2, WatchStore.list(kids).size)
+        // Na plochu televize nesmí 18+ ani druhý profil.
+        WatchStore.save(app, listOf(w("bezny"), Watch("a", "xxx porn.mkv", "a", "", "mkv", 1, 60_000, 600_000, 9)))
+        assertEquals(listOf("bezny"), WatchNext.wanted(app).map { it.ident })
+        assertEquals("deti", WatchNext.intent(kids, w("pohadka")).getStringExtra(WatchNext.EXTRA_PROFILE))
+    }
+
+    @Test fun hlidaniTitulu() {
+        fun f(n: String) = WsFile(n, n, "mkv", 900L * 1024 * 1024, "")
+        val files = ArrayList(listOf(f("Vlak S02E03 CZ.mkv"), f("Vlak S02E04 EN.mkv")))
+        val search = { q: String, _: Int, _: Int ->
+            val r = files.filter { x -> normTitle(q).split(' ').all { it in normTitle(x.name) } }
+            SearchResult(r.size, r)
+        }
+        Hlidac.save(app, listOf(FavTitle(false, "Majak", "Majak", 1, year = "2019")))
+        FavTitles.save(app, listOf(FavTitle(true, "Vlak", "Vlak", null)))
+        // Poprvé nic nehlásí, jen si zapamatuje stav.
+        assertTrue(Hlidac.check(app, search, null).isEmpty())
+        assertTrue(Hlidac.check(app, search, null).isEmpty())
+        files += f("Vlak S03E01 CZ titulky.mkv"); files += f("Majak 2019 CZ.mkv")
+        val n = Hlidac.check(app, search, null)
+        assertEquals(listOf("Majak" to "Je na Webshare", "Vlak" to "3. série, 1. díl, s českými titulky"), n.map { it.title.title to it.text })
+        assertTrue(Hlidac.read(app).isEmpty())
+        assertEquals(2, Hlidac.news(app).size)
+        assertTrue(Hlidac.check(app, search, null).isEmpty())
+    }
+
     @Test fun zachranaPrehravani() {
         assertEquals(Rescue.Step.RETRY, Rescue.next(2001, 0, false)) // síť
         assertEquals(Rescue.Step.FRESH, Rescue.next(2001, 2, false))

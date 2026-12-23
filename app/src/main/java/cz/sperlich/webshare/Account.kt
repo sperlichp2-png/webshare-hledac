@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 
 /** Stránky nastavení. group = nadpis skupiny v menu. */
 enum class Page(val title: String, val group: String) {
+    PROFILY("Profily", "Sledování"),
     PREHRAVANI("Přehrávání", "Sledování"),
     TITULKY("Titulky", "Sledování"),
     HISTORIE("Historie a viděné", "Sledování"),
@@ -88,6 +90,7 @@ private fun Page.painter() = when (this) {
     else -> rememberVectorPainter(
         when (this) {
             Page.PREHRAVANI -> Icons.Filled.PlayArrow
+            Page.PROFILY -> Icons.Filled.Person
             Page.DOSPELI -> Icons.Filled.Face
             Page.ZEBRICKY -> Icons.Filled.Star
             Page.PRISTUP -> Icons.Filled.Lock
@@ -102,6 +105,7 @@ private fun isAdmin(ctx: Context) = Access.server.isNotEmpty() && (Access.myName
 
 /** Krátký stav pod názvem položky, ať je vidět bez otevírání. */
 private fun summary(p: Page, vm: MainViewModel, ctx: Context, tv: Boolean): String = when (p) {
+    Page.PROFILY -> if (Profile.kidsUsed(ctx)) "Dospělí a Děti" else "Dětský profil s PINem"
     Page.PREHRAVANI -> NextMode.get(ctx).note
     Page.TITULKY -> if (vm.store.osKey.isNotEmpty()) "Velikost, pozadí, OpenSubtitles zapnuté" else "Velikost, pozadí, hledání titulků"
     Page.HISTORIE -> "Hledání: ${vm.history.size}, sledování: ${WatchHistory.list(ctx).size}"
@@ -224,6 +228,13 @@ private fun AccountPage(vm: MainViewModel, page: Page, onBack: (() -> Unit)?, mo
         }
         Column(Modifier.widthIn(max = 640.dp).padding(top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when (page) {
+                Page.PROFILY -> {
+                    Note("Děti mají vlastní obrazovku s pohádkami, vlastní rozkoukané, historii i oblíbené. Zpět k dospělým se jde přes PIN.")
+                    AmberButton("Přepnout na děti", false, Modifier.fillMaxWidth(), icon = false) { vm.kidsAsk = true }
+                    Heading("Co děti uvidí")
+                    Note("České pohádky, dětské seriály a animované filmy vhodné pro děti podle databáze TMDB. Ta se může splést, proto si výběr občas projdi.")
+                    Note("Cokoli dalšího jim přidáš u filmu nebo seriálu tlačítkem „Přidat dětem“. Rozkoukané jim přesuneš na domovské obrazovce přes „Upravit“.")
+                }
                 Page.PREHRAVANI -> PlaybackPage()
                 Page.TITULKY -> {
                     SubtitleSettings()
@@ -355,6 +366,10 @@ private fun TvPage(vm: MainViewModel) {
             ConfirmButton("Zrušit všechna spárování", "Zrušit všechna spárování?", "Telefony pak musí znovu opsat kód.") { Pairing.forgetAll(ctx) }
         }
         ShareSwitch(ctx)
+        if (WatchNext.supported(ctx)) {
+            var home by remember { mutableStateOf(WatchNext.enabled(ctx)) }
+            SettingSwitch("Pokračovat z plochy televize", "Rozkoukané se ukážou v řadě „Pokračovat ve sledování“ na hlavní obrazovce televize", home) { home = it; WatchNext.setEnabled(ctx, it) }
+        }
         return
     }
     var text by remember { mutableStateOf(false) }
