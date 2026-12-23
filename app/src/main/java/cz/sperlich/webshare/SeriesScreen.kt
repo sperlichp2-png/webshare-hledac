@@ -150,7 +150,7 @@ fun SeriesPage(
         }
     }
     val goOn: @Composable () -> Unit = {
-        if (goOnLabel != null) AmberButton(goOnLabel, starting, Modifier.fillMaxWidth().focusRequester(first), onGoOn)
+        if (goOnLabel != null) AmberButton(goOnLabel, starting, Modifier.fillMaxWidth().focusRequester(first), onClick = onGoOn)
     }
     fun note(sn: Int): String {
         val eps = seasons[sn]?.second?.values.orEmpty()
