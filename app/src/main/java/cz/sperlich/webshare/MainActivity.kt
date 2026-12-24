@@ -273,15 +273,15 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(i: Intent?) {
         if (i?.action == WatchNext.ACTION) {
             val p = Profile.of(i.getStringExtra(WatchNext.EXTRA_PROFILE))
-            // Z dětského profilu se plochou televize nedá utéct k dospělým.
-            if (p == Profile.DETI || !Profile.kids(this)) {
+            if (p != Profile.current(this)) vm.switchProfile(p)
+            run {
                 WatchStore.list(Profile.fix(this, p)).firstOrNull { it.key == i.getStringExtra(WatchNext.EXTRA_KEY) }?.let { vm.playNow = it to p }
             }
             return
         }
         if (Profile.kids(this) && i?.action in setOf(Intent.ACTION_SEND, ACTION_FAVORITES, ACTION_VOICE_PLAY, ACTION_SEARCH)) {
-            Toast.makeText(this, "Je zapnutý dětský profil. Nejdřív přepni na dospělé.", Toast.LENGTH_LONG).show()
-            return
+            // Hledání a pokyny z telefonu patří dospělým.
+            vm.switchProfile(Profile.DOSPELI)
         }
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
@@ -457,7 +457,7 @@ fun App(vm: MainViewModel) {
                         icon = { Icon(t.icon, null) }, label = { Text(t.label) },
                     )
                 }
-                NavigationRailItem(selected = false, onClick = { vm.kidsAsk = true }, icon = { Icon(Icons.Filled.Face, null) }, label = { Text("Děti") })
+                NavigationRailItem(selected = false, onClick = { vm.switchProfile(Profile.DETI) }, icon = { Icon(Icons.Filled.Face, null) }, label = { Text("Děti") })
                 }
             }
             Column(
@@ -491,7 +491,6 @@ fun App(vm: MainViewModel) {
             }
         }
     }
-    if (vm.kidsAsk) KidsStart(vm) { vm.kidsAsk = false }
     ResumeDialog(vm) { versions = it }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()

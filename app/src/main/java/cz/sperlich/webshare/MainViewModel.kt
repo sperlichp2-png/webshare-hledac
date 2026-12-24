@@ -179,12 +179,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- profily ----------
-    var kidsAsk by mutableStateOf(false)
     /** Rovnou pustit rozkoukaný titul (plocha televize, dětský profil). */
     var playNow by mutableStateOf<Pair<Watch, Profile>?>(null)
 
     fun switchProfile(p: Profile) {
-        kidsAsk = false
         resume = null
         accountPage = null
         setAdultVisible(false)
@@ -194,10 +192,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         tab = TAB_HOME
         reloadLists()
         history.clear(); history.addAll(store.history())
-        shelfJob?.cancel()
-        shelfFor = ""
-        shelves.clear()
-        hiddenShelves = Shelves.hidden(getApplication())
+        // Řady dospělých i dětí zůstávají načtené, takže přepnutí nic nestahuje.
         WatchNext.update(getApplication())
     }
 

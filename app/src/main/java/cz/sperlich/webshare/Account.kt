@@ -105,7 +105,7 @@ private fun isAdmin(ctx: Context) = Access.server.isNotEmpty() && (Access.myName
 
 /** Krátký stav pod názvem položky, ať je vidět bez otevírání. */
 private fun summary(p: Page, vm: MainViewModel, ctx: Context, tv: Boolean): String = when (p) {
-    Page.PROFILY -> if (Profile.kidsUsed(ctx)) "Dospělí a Děti" else "Dětský profil s PINem"
+    Page.PROFILY -> if (Profile.kidsUsed(ctx)) "Dospělí a Děti" else "Vlastní obrazovka pro děti"
     Page.PREHRAVANI -> NextMode.get(ctx).note
     Page.TITULKY -> if (vm.store.osKey.isNotEmpty()) "Velikost, pozadí, OpenSubtitles zapnuté" else "Velikost, pozadí, hledání titulků"
     Page.HISTORIE -> "Hledání: ${vm.history.size}, sledování: ${WatchHistory.list(ctx).size}"
@@ -229,8 +229,8 @@ private fun AccountPage(vm: MainViewModel, page: Page, onBack: (() -> Unit)?, mo
         Column(Modifier.widthIn(max = 640.dp).padding(top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when (page) {
                 Page.PROFILY -> {
-                    Note("Děti mají vlastní obrazovku s pohádkami, vlastní rozkoukané, historii i oblíbené. Zpět k dospělým se jde přes PIN.")
-                    AmberButton("Přepnout na děti", false, Modifier.fillMaxWidth(), icon = false) { vm.kidsAsk = true }
+                    Note("Děti mají vlastní obrazovku s pohádkami, vlastní rozkoukané, historii i oblíbené. Přepíná se jedním klepnutím tam i zpět. Obsah 18+ zůstává zamčený svým PINem.")
+                    AmberButton("Přepnout na děti", false, Modifier.fillMaxWidth(), icon = false) { vm.switchProfile(Profile.DETI) }
                     Heading("Co děti uvidí")
                     Note("České pohádky, dětské seriály a animované filmy vhodné pro děti podle databáze TMDB. Ta se může splést, proto si výběr občas projdi.")
                     Note("Cokoli dalšího jim přidáš u filmu nebo seriálu tlačítkem „Přidat dětem“. Rozkoukané jim přesuneš na domovské obrazovce přes „Upravit“.")

@@ -12,20 +12,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -35,13 +31,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Dětská domovská obrazovka: jen velké obrázky, žádné hledání ani nastavení. Ven se jde přes PIN. */
+/** Dětská domovská obrazovka: jen velké obrázky, žádné hledání ani nastavení. Zpět k dospělým jedním tlačítkem. */
 @Composable
 fun KidsHome(vm: MainViewModel, onTitle: (FavTitle) -> Unit, onChart: (TmdbItem) -> Unit, onPlay: (Watch) -> Unit) {
     val ctx = LocalContext.current
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val side = if (wide) 32.dp else 20.dp
-    var leave by remember { mutableStateOf(false) }
     val favs = FavTitles.list(ctx).filter { !it.adult }
     val news = Hlidac.news(ctx)
     val rows = listOf("Pohádky" to vm.kidTales, "Seriály" to vm.kidShows, "Filmy" to vm.kidMovies)
@@ -57,7 +52,7 @@ fun KidsHome(vm: MainViewModel, onTitle: (FavTitle) -> Unit, onChart: (TmdbItem)
         item(key = "nahore") {
             Row(Modifier.fillMaxWidth().keepInView().padding(horizontal = side), verticalAlignment = Alignment.CenterVertically) {
                 Text("Na co se podíváme?", fontFamily = Wide, fontSize = if (wide) 30.sp else 22.sp, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { leave = true }) { Icon(Icons.Filled.Lock, null); Text("  Dospělí") }
+                OutlinedButton(onClick = { vm.switchProfile(Profile.DOSPELI) }) { Icon(Icons.Filled.Person, null); Text("  Dospělí") }
             }
         }
         if (vm.watching.isNotEmpty()) item(key = "rozkoukane") {
@@ -96,30 +91,6 @@ fun KidsHome(vm: MainViewModel, onTitle: (FavTitle) -> Unit, onChart: (TmdbItem)
             }
         }
     }
-    if (leave) PinDialog("zadat", vm.store, onClose = { leave = false }, title = "Přepnout na dospělé") {
-        leave = false
-        vm.switchProfile(Profile.DOSPELI)
-    }
-}
-
-/** Zapnutí dětského profilu. Poprvé je potřeba PIN, jinak by z něj děti samy odešly. */
-@Composable
-fun KidsStart(vm: MainViewModel, onClose: () -> Unit) {
-    val ready = vm.store.pinHash.isNotEmpty()
-    var pin by remember { mutableStateOf(false) }
-    if (pin) PinDialog("nastavit", vm.store, onClose = onClose, title = "Zvol PIN rodiče") { onClose(); vm.switchProfile(Profile.DETI) }
-    else AlertDialog(
-        modifier = Modifier.tvFocusFrame(), onDismissRequest = onClose,
-        title = { Text("Přepnout na děti?") },
-        text = {
-            Text(
-                "Uvidí jen pohádky, dětské filmy a seriály. Rozkoukané, historie a oblíbené mají vlastní.\n\n" +
-                    if (ready) "Zpátky se dostaneš PINem, stejným jako pro obsah 18+." else "Zpátky se jde jen s PINem, který si teď zvolíš. Stejný PIN platí i pro obsah 18+."
-            )
-        },
-        confirmButton = { TextButton(onClick = { if (ready) { onClose(); vm.switchProfile(Profile.DETI) } else pin = true }) { Text(if (ready) "Přepnout" else "Zvolit PIN") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Zrušit") } },
-    )
 }
 
 /** Přidá film nebo seriál do oblíbených dětského profilu. Ukazuje se, až když se dětský profil používá. */
