@@ -279,8 +279,11 @@ class TvReceiverService : Service() {
             val s = Sync.merge(this, j.optJSONObject("state") ?: JSONObject())
             JSONObject().put("ok", true).put("state", s)
         }
+        "/disk/key" -> JSONObject().put("ok", true).put("key", Disks.Seal.key())
         "/play" -> {
             val url = j.getString("url")
+            // Disk, na kterém video leží, pošle telefon s sebou (zašifrovaný).
+            j.optJSONObject("disk")?.let { d -> Disks.Seal.open(d).forEach { Disks.save(this, it) } }
             onMain {
                 startActivity(
                     Intent(this, PlayerActivity::class.java)
@@ -333,6 +336,7 @@ class TvReceiverService : Service() {
             j.optString("tmdbKey").takeIf { it.isNotEmpty() }?.let { st.tmdbKey = it }
             j.optString("osKey").takeIf { it.isNotEmpty() }?.let { st.osKey = it }
             j.optString("osLangs").takeIf { it.isNotEmpty() }?.let { st.osLangs = it }
+            j.optJSONObject("disk")?.let { d -> Disks.Seal.open(d).forEach { Disks.save(this, it) } }
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
             j.optString("pin18").takeIf { it.isNotEmpty() }?.let { st.pinHash = it }

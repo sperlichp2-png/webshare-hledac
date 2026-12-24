@@ -293,6 +293,97 @@ class NahledTest {
         rule.onNodeWithText("Na co se podíváme?").assertExists()
     }
 
+    // ---------- disky v síti ----------
+    private fun sftp(root: File, key: String = "klic1", port: Int = 0): org.apache.sshd.server.SshServer = org.apache.sshd.server.SshServer.setUpDefaultServer().apply {
+        this.port = port
+        host = "127.0.0.1"
+        keyPairProvider = org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider(File(root.parentFile, key).toPath()).apply { algorithm = "RSA" }
+        setPasswordAuthenticator { u, p, _ -> u == "pavel" && p == "tajne" }
+        subsystemFactories = listOf(org.apache.sshd.sftp.server.SftpSubsystemFactory())
+        fileSystemFactory = org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory(root.toPath())
+        start()
+    }
+
+    @Test fun diskVSiti() {
+        val root = java.nio.file.Files.createTempDirectory("disk").toFile().let { File(it, "data").apply { mkdirs() } }
+        val movie = ByteArray(3_000_000) { (it * 31 % 253).toByte() }
+        File(root, "Filmy").mkdirs()
+        val name = "Zlatovláska [1973] co? * 100%.mkv"
+        File(root, "Filmy/$name").writeBytes(movie)
+        File(root, "Filmy/${name.removeSuffix("mkv")}cs.srt").writeText("titulky")
+        File(root, "Filmy/.skryte").writeText("x")
+        var srv = sftp(root)
+        try {
+            val d = Disk("NAS", "127.0.0.1", srv.port, "pavel", "tajne", "Filmy")
+            // Špatné heslo se pozná a heslo není v žádném výpisu.
+            val bad = runCatching { Disks.home(app, d.copy(pass = "x")) }.exceptionOrNull()
+            assertEquals("Špatné jméno nebo heslo.", bad?.message)
+            assertFalse(d.toString().contains("tajne"))
+            Disks.save(app, d)
+            assertFalse(app.getSharedPreferences("disky", 0).all.toString().contains("tajne"))
+            val saved = Disks.find(app, d.id)!!
+            assertEquals("tajne", saved.pass)
+            assertEquals("/Filmy", Disks.home(app, saved))
+            val files = Disks.files(app, saved, "/Filmy")
+            assertEquals(2, files.size)
+            val f = files.first { it.name == name }
+            assertEquals(1, Disks.subtitles(files, name).size)
+            // Adresa se zvláštními znaky a čtení z libovolného místa, jak to dělá přehrávač.
+            val url = Disks.url(saved, f.path)
+            assertEquals(d.id to "/Filmy/$name", Disks.parse(url))
+            for ((pos, len) in listOf(0L to -1L, 2_345_678L to -1L, 1_000_000L to 5000L)) {
+                val src = DiskDataSource(app)
+                val n = src.open(androidx.media3.datasource.DataSpec.Builder().setUri(url).setPosition(pos).setLength(len).build())
+                assertEquals(if (len < 0) movie.size - pos else len, n)
+                val out = java.io.ByteArrayOutputStream()
+                val b = ByteArray(65536)
+                while (true) { val r = src.read(b, 0, b.size); if (r < 0) break; out.write(b, 0, r) }
+                src.close()
+                assertTrue(out.toByteArray().contentEquals(movie.copyOfRange(pos.toInt(), (pos + n).toInt())))
+            }
+            // Zavření uprostřed čtení nesmí rozbít společné spojení.
+            DiskDataSource(app).apply { open(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url))); read(ByteArray(1000), 0, 1000); close() }
+            Disks.mkdir(app, saved, "/Filmy", "Nová složka")
+            assertTrue(runCatching { Disks.delete(app, saved, DiskFile("Filmy", "/Filmy", true, 0, 0)) }.exceptionOrNull()?.message.orEmpty().contains("není prázdná"))
+            Disks.rename(app, saved, f, "Zlatovláska.mkv")
+            assertTrue(File(root, "Filmy/Zlatovláska.mkv").exists())
+            assertTrue(runCatching { DiskDataSource(app).open(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url))) }.exceptionOrNull() is androidx.media3.datasource.DataSourceException)
+            Disks.delete(app, saved, DiskFile("Nová složka", "/Filmy/Nová složka", true, 0, 0))
+            assertFalse(File(root, "Filmy/Nová složka").exists())
+            // Restart disku: spojení se samo obnoví. Jiný klíč: odmítne se, dokud ho nepotvrdím.
+            val port = srv.port
+            srv.stop(true); srv = sftp(root, port = port)
+            assertEquals("/Filmy", Disks.home(app, saved))
+            srv.stop(true); srv = sftp(root, "klic2", port)
+            Disks.disconnect(saved.id)
+            assertTrue((runCatching { Disks.home(app, saved) }.exceptionOrNull() as DiskException).changedKey)
+            Disks.trustAgain(app, saved)
+            assertEquals("/Filmy", Disks.home(app, saved))
+        } finally { srv.stop(true) }
+    }
+
+    @Test fun diskDalsiDilAPrenos() {
+        fun f(n: String) = DiskFile(n, "/s/$n", false, 500L shl 20, 0)
+        val eps = listOf(f("Vlak S01E02.mkv"), f("Vlak S01E10.mkv"), f("Vlak S02E01.mkv"), f("Vlak S01E03.srt"))
+        assertEquals("Vlak S01E10.mkv", Disks.next(eps, "Vlak S01E02.mkv")?.name)
+        assertEquals("Vlak S02E01.mkv", Disks.next(eps, "Vlak S01E10.mkv")?.name)
+        assertEquals("06 Krtek.avi", Disks.next(listOf(f("05 Krtek.avi"), f("06 Krtek.avi")), "05 Krtek.avi")?.name)
+        assertEquals(null, Disks.next(listOf(f("Majak.mkv"), f("Zamek.mkv")), "Majak.mkv"))
+        assertEquals(listOf("2 b", "10 a"), sortDisk(listOf(f("10 a"), f("2 b")), "name").map { it.name })
+        // Do televize jde disk zašifrovaný.
+        val d = Disk("NAS", "192.168.1.20", 22, "pavel", "tajne", "")
+        val box = Disks.Seal.close(Disks.Seal.key(), listOf(d))
+        assertFalse(box.toString().contains("tajne") || box.toString().contains("192.168"))
+        assertEquals(listOf(d), Disks.Seal.open(box))
+        assertEquals("sftp://${d.id}/a", kotlinx.coroutines.runBlocking { WebshareApi("", "x").fileLink("sftp://${d.id}/a") })
+    }
+
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun diskyTelefon() {
+        val v = vm()
+        Disks.save(app, Disk("NAS doma", "192.168.1.20", 22, "pavel", "x", "/srv/filmy"))
+        shot("s-disky") { DisksScreen(v) {} }
+    }
+
     // ---------- nahrávání ----------
     /** Napodobený server podle API Webshare: nový soubor bez identu, navázat jde jen s identem z první části. */
     private class FakeUpload(val failOn: Set<Int> = emptySet(), val mode: String = "") : okhttp3.mockwebserver.Dispatcher() {

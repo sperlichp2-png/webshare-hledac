@@ -79,6 +79,8 @@ object Disks {
 
     /** old = disk, který se upravuje (jeho adresa se mohla změnit). */
     fun save(ctx: Context, d: Disk, old: String? = null) {
+        // Beze změny: neshazovat spojení, ze kterého se možná právě hraje.
+        if (old == null && find(ctx, d.id) == d) return
         disconnect(d.id)
         if (old != null && old != d.id) { disconnect(old); Storage(ctx).setDiskPass(old, null) }
         Storage(ctx).setDiskPass(d.id, d.pass)

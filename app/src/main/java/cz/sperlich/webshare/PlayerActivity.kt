@@ -253,6 +253,7 @@ class PlayerActivity : ComponentActivity() {
         buildViews()
         hideBars()
         createPlayer(savedInstanceState)
+        if (savedInstanceState == null) diskSubtitles()
         setupBack()
         ui.postDelayed(autoSave, 15_000)
     }
@@ -760,7 +761,7 @@ class PlayerActivity : ComponentActivity() {
             .setBufferDurationsMs(30_000, 150_000, 3_000, 6_000)
             .build()
         val p = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, MediaSources(applicationContext, http))))
             .setLoadControl(load)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -872,6 +873,7 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             Rescue.Step.OTHER -> {
+                if (Disks.isDisk(ident)) return rescueFailed(error, pos)
                 flash("Tahle verze nejde přehrát, hledám jinou…")
                 rescueWork(error, pos) { api, _ -> other(api, error.errorCode in 4000..5999) }
             }
@@ -914,7 +916,8 @@ class PlayerActivity : ComponentActivity() {
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Přehrávání selhalo")
             .setMessage(
-                if (error.errorCode in 2000..2003) "Spojení s Webshare se přerušilo. Zkontroluj internet a zkus to znovu."
+                if (Disks.isDisk(ident)) (if (error.errorCode in 2000..2008) "Disk v síti neodpovídá, nebo na něm soubor už není. Je zapnutý a jsi ve stejné síti?" else "Tenhle soubor nejde přehrát. (${error.errorCodeName})")
+                else if (error.errorCode in 2000..2003) "Spojení s Webshare se přerušilo. Zkontroluj internet a zkus to znovu."
                 else "Tenhle soubor nejde přehrát a jinou verzi jsem nenašel. (${error.errorCodeName})"
             )
             .setPositiveButton("Zkusit znovu") { _, _ ->
@@ -953,7 +956,7 @@ class PlayerActivity : ComponentActivity() {
     private fun offerNextEpisode() {
         if (isAudio || inPip || NextMode.get(this) == NextMode.OFF) return
         val name = intent.getStringExtra(EXTRA_NAME) ?: return
-        if (NameParser.episode(name) == null) return
+        if (NameParser.episode(name) == null && !(Disks.isDisk(ident) && Disks.hasNext(name))) return
         val endedIdent = ident
         val store = Storage(this)
         val api = WebshareApi(store.token, store.deviceUuid)
@@ -962,7 +965,7 @@ class PlayerActivity : ComponentActivity() {
             val next = findNext(api, name, store.showAdult)
             if (isFinishing || ident != endedIdent || player?.playbackState != Player.STATE_ENDED) return@launch
             if (next == null) {
-                flash("Další díl jsem na Webshare nenašel")
+                flash(if (Disks.isDisk(ident)) "Další díl ve složce není" else "Další díl jsem na Webshare nenašel")
                 return@launch
             }
             if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
@@ -978,18 +981,21 @@ class PlayerActivity : ComponentActivity() {
             ahead = null
             d.await()?.let { return it }
         }
-        return withContext(Dispatchers.IO) { NextEpisode.find(api, name, adult) }
+        val from = ident
+        return withContext(Dispatchers.IO) { if (Disks.isDisk(from)) Disks.next(applicationContext, from) else NextEpisode.find(api, name, adult) }
     }
 
     /** Dvě minuty před koncem dílu. */
     private fun lookAhead() {
         val p = player ?: return
         val name = intent.getStringExtra(EXTRA_NAME) ?: return
-        if (ahead?.first == name || isAudio || NextMode.get(this) == NextMode.OFF || NameParser.episode(name) == null) return
+        val from = ident
+        val disk = Disks.isDisk(from)
+        if (ahead?.first == name || isAudio || NextMode.get(this) == NextMode.OFF || !(NameParser.episode(name) != null || (disk && Disks.hasNext(name)))) return
         if (p.duration <= 0 || p.duration - p.currentPosition > 120_000) return
         val store = Storage(this)
         val api = WebshareApi(store.token, store.deviceUuid)
-        ahead = name to lifecycleScope.async(Dispatchers.IO) { try { NextEpisode.find(api, name, store.showAdult) } catch (e: WebshareException) { null } }
+        ahead = name to lifecycleScope.async(Dispatchers.IO) { try { if (disk) Disks.next(applicationContext, from) else NextEpisode.find(api, name, store.showAdult) } catch (e: WebshareException) { null } }
     }
 
     /** Tlačítko „Další díl“: přejde hned, bez čekání na konec. */
@@ -1002,7 +1008,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val next = findNext(api, name, store.showAdult)
             if (isFinishing || ident != from) return@launch
-            if (next == null) flash("Další díl jsem na Webshare nenašel")
+            if (next == null) flash(if (Disks.isDisk(ident)) "Další díl ve složce není" else "Další díl jsem na Webshare nenašel")
             else {
                 savePosition()
                 cancelNext()
@@ -1095,6 +1101,7 @@ class PlayerActivity : ComponentActivity() {
                 extraSubs.clear()
                 failed.clear()
                 switchTo(item, link, item.title + ep, positions.getLong(item.f.ident, 0L))
+                diskSubtitles()
                 flash(title)
             } catch (e: WebshareException) {
                 flash(e.message ?: "Další díl se nepodařilo načíst")
@@ -1511,6 +1518,36 @@ class PlayerActivity : ComponentActivity() {
         } catch (e: CharacterCodingException) {
             String(bytes, Charset.forName("windows-1250"))
         }.removePrefix("\uFEFF")
+    }
+
+    /** Titulky ležící na disku vedle filmu se přidají samy; u českého dabingu se jen nabídnou. */
+    private fun diskSubtitles() {
+        val from = ident
+        if (isAudio || !Disks.isDisk(from)) return
+        lifecycleScope.launch {
+            val subs = withContext(Dispatchers.IO) {
+                try {
+                    val (id, path) = Disks.parse(from)
+                    val d = Disks.find(applicationContext, id) ?: return@withContext emptyList()
+                    Disks.subtitles(Disks.files(applicationContext, d, WsPath.parent(path)), path.substringAfterLast('/')).mapIndexed { i, f ->
+                        val ext = f.name.substringAfterLast('.').lowercase()
+                        File(cacheDir, "titulky_disk_$i.$ext").apply { writeText(decodeSubs(Disks.bytes(applicationContext, d, f.path)), Charsets.UTF_8) } to f.name
+                    }
+                } catch (e: DiskException) { emptyList() } catch (e: java.io.IOException) { emptyList() }
+            }
+            if (subs.isEmpty() || ident != from) return@launch
+            val dubbed = NameParser.lang(intent.getStringExtra(EXTRA_NAME).orEmpty()) == "CZ"
+            subs.forEachIndexed { i, (file, name) ->
+                val foreign = Regex("\\.(en|eng|de|pl|sk)\\.").find(name.lowercase())?.groupValues?.get(1)
+                extraSubs.add(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+                        .setMimeType(when (file.extension) { "ass", "ssa" -> MimeTypes.TEXT_SSA; "vtt" -> MimeTypes.TEXT_VTT; else -> MimeTypes.APPLICATION_SUBRIP })
+                        .setLanguage(foreign ?: if (dubbed) "und" else "cs").setLabel(name.take(40))
+                        .setSelectionFlags(if (i == 0 && !dubbed && foreign == null) C.SELECTION_FLAG_DEFAULT else 0).build()
+                )
+            }
+            player?.let { p -> val pos = p.currentPosition; val on = p.playWhenReady; p.setMediaItem(buildMediaItem(), pos); p.prepare(); p.playWhenReady = on }
+        }
     }
 
     private fun loadSubtitle(api: WebshareApi, f: WsFile) {
