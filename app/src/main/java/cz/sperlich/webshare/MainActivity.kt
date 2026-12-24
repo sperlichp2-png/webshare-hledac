@@ -436,7 +436,7 @@ fun App(vm: MainViewModel) {
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
             TAB_WATCHING -> Column { MojeSwitch(vm); HlidaneScreen(vm, openTitle) }
-            TAB_FILES -> MyFilesScreen(vm) { detail = it }
+            TAB_FILES -> FilesTab(vm) { detail = it }
             else -> AccountScreen(vm)
         } }
     }

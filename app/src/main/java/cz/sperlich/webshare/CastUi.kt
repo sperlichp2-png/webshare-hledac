@@ -99,6 +99,8 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                         Text("Hledám PvS Cinema v televizi…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                val chrome = !Disks.isDisk(media.url)
+                if (!chrome) Text("Video z disku přehraje jen televize s PvS Cinema.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (Cast.devices.isEmpty() && TvDiscovery.targets.isEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -110,7 +112,7 @@ fun CastPicker(media: CastMedia, onDismiss: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (Cast.devices.isNotEmpty()) {
+                if (chrome && Cast.devices.isNotEmpty()) {
                     if (TvDiscovery.targets.isNotEmpty()) {
                         Text(
                             "Záložně přes Chromecast:", style = MaterialTheme.typography.labelMedium,
@@ -376,5 +378,7 @@ suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): S
             put("subSize", pp.getFloat("velikost_titulku", 1.0f).toDouble())
             put("subBg", pp.getBoolean("pozadi_titulku", false))
         }
+    val disks = Disks.read(ctx)
+    if (disks.isNotEmpty()) TvLink.call(t, "/disk/key")?.optString("key")?.takeIf { it.isNotEmpty() }?.let { body.put("disk", Disks.Seal.close(it, disks)) }
     return if (TvLink.post(t, "/sync", body)) "Nastavení posláno do televize ${t.name} ✔" else "Televize neodpověděla."
 }

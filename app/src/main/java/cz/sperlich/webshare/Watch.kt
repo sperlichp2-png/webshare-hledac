@@ -193,9 +193,9 @@ suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): 
     var w = w0
     try {
         if (w.done) {
-            val next = withContext(Dispatchers.IO) { NextEpisode.find(vm.api, w0.name, vm.showAdult) }
+            val next = withContext(Dispatchers.IO) { if (Disks.isDisk(w0.ident)) Disks.next(ctx.applicationContext, w0.ident) else NextEpisode.find(vm.api, w0.name, vm.showAdult) }
             if (next == null) {
-                Toast.makeText(ctx, "Další díl jsem na Webshare nenašel.", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, if (Disks.isDisk(w0.ident)) "Další díl ve složce není, nebo disk neodpovídá." else "Další díl jsem na Webshare nenašel.", Toast.LENGTH_LONG).show()
                 return null
             }
             val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""

@@ -109,7 +109,7 @@ fun ResumeDialog(vm: MainViewModel, onVersions: (VersionsRequest) -> Unit) {
                         PlainButton("Od začátku", Modifier.fillMaxWidth()) { go("start") }
                     }
                 }
-                PlainButton(if (next) "Vybrat kvalitu dalšího dílu" else "Vybrat jinou kvalitu", Modifier.fillMaxWidth()) {
+                if (!Disks.isDisk(w.ident)) PlainButton(if (next) "Vybrat kvalitu dalšího dílu" else "Vybrat jinou kvalitu", Modifier.fillMaxWidth()) {
                     if (busy.isEmpty()) {
                         vm.resume = null
                         onVersions(versionsFor(vm, w, next))

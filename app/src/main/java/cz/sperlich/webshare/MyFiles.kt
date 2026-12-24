@@ -96,10 +96,29 @@ private fun icon(e: Entry): String = if (e.folder) "📁" else when {
     else -> "📄"
 }
 
+/** Záložka Soubory: Webshare (soukromé, veřejné) a disky v domácí síti. */
+@Composable
+fun FilesTab(vm: MainViewModel, onOpen: (Item) -> Unit) {
+    val place: (Int) -> Unit = { p ->
+        vm.showDisks = p == 2
+        if (p < 2) vm.openMyTree(p == 0)
+    }
+    if (vm.showDisks) DisksScreen(vm, place) else MyFilesScreen(vm, place, onOpen)
+}
+
+@Composable
+fun PlaceSwitch(selected: Int, onChange: (Int) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        listOf("Soukromé", "Veřejné", "Disky v síti").forEachIndexed { i, label ->
+            SegmentedButton(selected = selected == i, onClick = { onChange(i) }, icon = {}, shape = SegmentedButtonDefaults.itemShape(index = i, count = 3)) { Text(label, maxLines = 1) }
+        }
+    }
+}
+
 /** Moje soubory na Webshare: složky, výběr více položek, přejmenování, přesun, mazání a nahrávání. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
+fun MyFilesScreen(vm: MainViewModel, onPlace: (Int) -> Unit = {}, onOpen: (Item) -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val isTv = isTvDevice(ctx)
@@ -142,7 +161,7 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
             item(key = "hlavicka") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Moje soubory", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    TreeSwitch(vm.myPrivate) { vm.openMyTree(it) }
+                    PlaceSwitch(if (vm.myPrivate) 0 else 1, onPlace)
                     vm.user?.takeIf { vm.myPrivate && it.privateSpace > 0 }?.let {
                         Text("Volné místo: ${humanSize((it.privateSpace - it.privateBytes).coerceAtLeast(0))} z ${humanSize(it.privateSpace)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
@@ -272,7 +291,7 @@ private fun SortButton(vm: MainViewModel) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EntryRow(e: Entry, selecting: Boolean, on: Boolean, onClick: () -> Unit, onLong: () -> Unit, menu: @Composable (close: () -> Unit) -> Unit) {
+fun EntryRow(e: Entry, selecting: Boolean, on: Boolean, onClick: () -> Unit, onLong: () -> Unit, menu: @Composable (close: () -> Unit) -> Unit) {
     val cs = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -297,7 +316,7 @@ private fun EntryRow(e: Entry, selecting: Boolean, on: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun NameDialog(title: String, start: String, ok: String, taken: List<String>, note: String?, onClose: () -> Unit, onDone: (String) -> Unit) {
+fun NameDialog(title: String, start: String, ok: String, taken: List<String>, note: String?, onClose: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
     val problem = WsPath.nameProblem(name, taken)
     AlertDialog(

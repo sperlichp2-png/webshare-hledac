@@ -162,10 +162,25 @@ object Cast {
         connecting = true
         showRemote = true
         scope.launch {
+            var disk: JSONObject? = null
+            if (Disks.isDisk(m.url)) {
+                val k = TvLink.call(t, "/disk/key", JSONObject(), ask = true, retry = { playOnTvApp(t, m) })
+                val key = k?.optString("key").orEmpty()
+                if (key.isEmpty()) {
+                    connecting = false
+                    tv = null
+                    connected = false
+                    showRemote = k?.optBoolean("pair") != true
+                    message = if (k?.optBoolean("pair") == true) null else if (k == null) "Televize neodpovídá. Je na ní otevřený PvS Cinema?" else "Televize video z disku ještě neumí. Aktualizuj na ní PvS Cinema."
+                    return@launch
+                }
+                val c = appCtx!!
+                disk = Disks.find(c, Disks.parse(m.url).first)?.let { Disks.Seal.close(key, listOf(it)) }
+            }
             val r = TvLink.call(
                 t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
                     .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
-                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id),
+                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id).put("disk", disk),
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {
@@ -350,6 +365,8 @@ object Cast {
             }
         }
         if (!connected) return false
+        // Chromecast na disk v síti nedosáhne.
+        if (Disks.isDisk(media.url)) return false
         play(null, media)
         return true
     }

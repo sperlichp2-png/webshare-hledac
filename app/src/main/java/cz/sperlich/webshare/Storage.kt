@@ -43,6 +43,10 @@ class Storage(private val ctx: Context) {
         get() = secure.getString("os_langs", "cs,sk") ?: "cs,sk"
         set(v) { secure.edit().putString("os_langs", v).apply() }
 
+    /** Heslo k disku v síti. null = smazat. */
+    fun diskPass(id: String): String = secure.getString("disk_$id", "") ?: ""
+    fun setDiskPass(id: String, pass: String?) { secure.edit().apply { if (pass == null) remove("disk_$id") else putString("disk_$id", pass) }.apply() }
+
     /** Klíč správce k serveru se žádostmi o přístup (jen na zařízení správce). */
     var adminKey: String
         get() = secure.getString("admin_key", "") ?: ""

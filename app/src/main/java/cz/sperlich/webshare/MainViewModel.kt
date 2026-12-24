@@ -103,6 +103,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     class Resume(val w: Watch, val tv: Boolean, val exact: Boolean)
     var resume by mutableStateOf<Resume?>(null)
     fun askResume(w: Watch, tv: Boolean, exact: Boolean = false) { resume = Resume(w, tv, exact) }
+    // ---------- disky v síti ----------
+    var showDisks by mutableStateOf(false)
+    val disks = DiskBrowser(viewModelScope)
+
     var voiceRequest by mutableIntStateOf(0)
     var voicePlay by mutableStateOf<String?>(null)
     var themeMode by mutableIntStateOf(store.themeMode)

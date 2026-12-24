@@ -195,6 +195,8 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
 
     /** downloadType: "video_stream" pro přehrávání, "file_download" pro stažení. */
     fun fileLink(ident: String, downloadType: String = "video_stream"): String {
+        // Soubor na disku v síti je sám sobě odkazem.
+        if (Disks.isDisk(ident)) return ident
         val root = call(
             "file_link", mapOf(
                 "ident" to ident,
