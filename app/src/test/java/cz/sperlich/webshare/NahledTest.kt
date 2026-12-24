@@ -296,7 +296,7 @@ class NahledTest {
     // ---------- disky v síti ----------
     private class Sftp(root: File, key: String = "klic1", port: Int = 0) {
         private val p = ProcessBuilder("java", "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8", "-cp", System.getProperty("sftp.cp"), "src/test/sftp/SftpServer.java", root.path, File(root.parentFile, key).path, "$port")
-            .redirectError(ProcessBuilder.Redirect.DISCARD).apply { environment()["LC_ALL"] = "C.UTF-8" }.start()
+            .apply { environment()["LC_ALL"] = "C.UTF-8" }.start()
         val port = p.inputStream.bufferedReader().readLine().orEmpty().removePrefix("PORT ").toInt()
         fun stop() { p.destroyForcibly(); p.waitFor() }
     }
