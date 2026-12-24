@@ -294,14 +294,11 @@ class NahledTest {
     }
 
     // ---------- disky v síti ----------
-    private fun sftp(root: File, key: String = "klic1", port: Int = 0): org.apache.sshd.server.SshServer = org.apache.sshd.server.SshServer.setUpDefaultServer().apply {
-        this.port = port
-        host = "127.0.0.1"
-        keyPairProvider = org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider(File(root.parentFile, key).toPath()).apply { algorithm = "RSA" }
-        setPasswordAuthenticator { u, p, _ -> u == "pavel" && p == "tajne" }
-        subsystemFactories = listOf(org.apache.sshd.sftp.server.SftpSubsystemFactory())
-        fileSystemFactory = org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory(root.toPath())
-        start()
+    private class Sftp(root: File, key: String = "klic1", port: Int = 0) {
+        private val p = ProcessBuilder("java", "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8", "-cp", System.getProperty("sftp.cp"), "src/test/sftp/SftpServer.java", root.path, File(root.parentFile, key).path, "$port")
+            .redirectError(ProcessBuilder.Redirect.DISCARD).apply { environment()["LC_ALL"] = "C.UTF-8" }.start()
+        val port = p.inputStream.bufferedReader().readLine().orEmpty().removePrefix("PORT ").toInt()
+        fun stop() { p.destroyForcibly(); p.waitFor() }
     }
 
     @Test fun diskVSiti() {
@@ -312,7 +309,7 @@ class NahledTest {
         File(root, "Filmy/$name").writeBytes(movie)
         File(root, "Filmy/${name.removeSuffix("mkv")}cs.srt").writeText("titulky")
         File(root, "Filmy/.skryte").writeText("x")
-        var srv = sftp(root)
+        var srv = Sftp(root)
         try {
             val d = Disk("NAS", "127.0.0.1", srv.port, "pavel", "tajne", "Filmy")
             // Špatné heslo se pozná a heslo není v žádném výpisu.
@@ -352,14 +349,14 @@ class NahledTest {
             assertFalse(File(root, "Filmy/Nová složka").exists())
             // Restart disku: spojení se samo obnoví. Jiný klíč: odmítne se, dokud ho nepotvrdím.
             val port = srv.port
-            srv.stop(true); srv = sftp(root, port = port)
+            srv.stop(); srv = Sftp(root, port = port)
             assertEquals("/Filmy", Disks.home(app, saved))
-            srv.stop(true); srv = sftp(root, "klic2", port)
+            srv.stop(); srv = Sftp(root, "klic2", port)
             Disks.disconnect(saved.id)
             assertTrue((runCatching { Disks.home(app, saved) }.exceptionOrNull() as DiskException).changedKey)
             Disks.trustAgain(app, saved)
             assertEquals("/Filmy", Disks.home(app, saved))
-        } finally { srv.stop(true) }
+        } finally { srv.stop() }
     }
 
     @Test fun diskDalsiDilAPrenos() {
