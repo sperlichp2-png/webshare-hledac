@@ -111,7 +111,19 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var find by remember { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) pickedUri = uri }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.size == 1) pickedUri = uris[0]
+        // Víc souborů najednou: rovnou do fronty pod vlastními jmény.
+        else if (uris.isNotEmpty()) {
+            val taken = vm.myListing?.files?.map { it.name.lowercase() }.orEmpty().toSet()
+            val (ok, skip) = uris.map { it to fileInfo(ctx, it) }.partition { (_, i) -> i.second > 0 && i.first.lowercase() !in taken }
+            ok.forEach { (u, i) -> Uploads.add(ctx, u, i.first, vm.myPath, vm.myPrivate, i.second) }
+            if (skip.isNotEmpty()) Toast.makeText(ctx, "Přeskočeno (už tu je nebo nejde přečíst): " + skip.joinToString { it.second.first }, Toast.LENGTH_LONG).show()
+        }
+    }
+    val ask = rememberNotifyAsk()
+    val doneCount = Uploads.list(ctx).count { it.state == Upload.State.DONE }
+    LaunchedEffect(doneCount) { if (doneCount > 0 && vm.myListing != null) vm.loadMy() }
     val stop = { selecting = false; selected = emptySet() }
     LaunchedEffect(Unit) { if (vm.myListing == null) vm.startMy() }
     LaunchedEffect(vm.myPath, vm.myPrivate) { stop(); find = "" }
@@ -134,23 +146,14 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                     Crumbs(vm.myPrivate, vm.myPath) { vm.openMyFolder(it) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PlainButton("＋ Nová složka") { newFolder = true }
-                        if (!isTv) PlainButton(if (vm.uploading) "Nahrávám…" else "Nahrát soubor") { if (!vm.uploading) picker.launch(arrayOf("*/*")) }
+                        if (!isTv) PlainButton("Nahrát soubory") { ask(); picker.launch(arrayOf("*/*")) }
                         if (all.isNotEmpty()) PlainButton(if (selecting) "Zrušit výběr" else "Vybrat") { if (selecting) stop() else selecting = true }
                         SortButton(vm)
                     }
                     if (all.size > 12 || find.isNotEmpty()) TvOutlinedTextField(
                         value = find, onValueChange = { find = it }, singleLine = true, label = { Text("Hledat v této složce") }, modifier = Modifier.fillMaxWidth(),
                     )
-                    if (vm.uploading || vm.uploadMsg != null) Surface(shape = RoundedCornerShape(12.dp), color = cs.secondaryContainer) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (vm.uploading) {
-                                Text("Nahrávám: ${vm.uploadName}", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                LinearProgressIndicator(progress = { vm.uploadProgress }, modifier = Modifier.fillMaxWidth())
-                                Text("${(vm.uploadProgress * 100).toInt()} %. Nech appku otevřenou, dokud nahrávání neskončí.", style = MaterialTheme.typography.bodySmall)
-                            }
-                            vm.uploadMsg?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        }
-                    }
+                    UploadCards()
                     if (vm.myBusy.isNotEmpty() || (vm.myLoading && listing != null)) {
                         if (vm.myBusy.isNotEmpty()) Text(vm.myBusy, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -355,12 +358,11 @@ private fun FolderLine(text: String, onClick: () -> Unit) = Surface(
     onClick = onClick, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth(),
 ) { Text(text, Modifier.padding(horizontal = 12.dp, vertical = 11.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
-@Composable
-private fun UploadDialog(vm: MainViewModel, uri: Uri, taken: List<String>, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    val (initialName, size) = remember(uri) {
-        var n = "soubor"
-        var sz = -1L
+/** Jméno a velikost vybraného souboru. */
+private fun fileInfo(ctx: Context, uri: Uri): Pair<String, Long> {
+    var n = "soubor"
+    var sz = -1L
+    try {
         ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
             val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val si = c.getColumnIndex(OpenableColumns.SIZE)
@@ -369,8 +371,15 @@ private fun UploadDialog(vm: MainViewModel, uri: Uri, taken: List<String>, onClo
                 if (si >= 0 && !c.isNull(si)) sz = c.getLong(si)
             }
         }
-        n to sz
-    }
+        if (sz <= 0) ctx.contentResolver.openFileDescriptor(uri, "r")?.use { sz = it.statSize }
+    } catch (e: Exception) { /* zůstane neznámá velikost */ }
+    return n to sz
+}
+
+@Composable
+private fun UploadDialog(vm: MainViewModel, uri: Uri, taken: List<String>, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val (initialName, size) = remember(uri) { fileInfo(ctx, uri) }
     var name by remember(uri) { mutableStateOf(initialName) }
     val problem = WsPath.nameProblem(name, taken)
     AlertDialog(
@@ -385,7 +394,7 @@ private fun UploadDialog(vm: MainViewModel, uri: Uri, taken: List<String>, onClo
                 Text(if (vm.myPrivate) "Uvidíš ho jen ty." else "Najde ho kdokoli ve vyhledávání Webshare.", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = problem == null && size > 0, onClick = { onClose(); vm.uploadMy(uri, name.trim(), size, vm.myPrivate) }) { Text("Nahrát") } },
+        confirmButton = { TextButton(enabled = problem == null && size > 0, onClick = { onClose(); Uploads.add(ctx, uri, name.trim(), vm.myPath, vm.myPrivate, size) }) { Text("Nahrát") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Zrušit") } },
     )
 }

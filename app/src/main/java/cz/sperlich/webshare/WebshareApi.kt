@@ -49,29 +49,6 @@ data class WsFolder(val ident: String, val name: String, val path: String)
 
 data class MyListing(val folders: List<WsFolder>, val files: List<WsFile>)
 
-/** Tělo požadavku, které soubor čte postupně z disku (velké soubory) a hlásí průběh. */
-class StreamBody(
-    private val open: () -> java.io.InputStream,
-    private val size: Long,
-    private val onProgress: (Long) -> Unit,
-) : okhttp3.RequestBody() {
-    override fun contentType() = "application/octet-stream".toMediaType()
-    override fun contentLength() = size
-    override fun isOneShot() = true
-    override fun writeTo(sink: okio.BufferedSink) {
-        open().use { inp ->
-            val buf = ByteArray(64 * 1024)
-            var done = 0L
-            while (true) {
-                val n = inp.read(buf)
-                if (n < 0) break
-                sink.write(buf, 0, n)
-                done += n
-                onProgress(done)
-            }
-        }
-    }
-}
 
 /** Klient pro API Webshare.cz – stejné volání jako v Kodi doplňku plugin.video.webshare.hledani. */
 class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
@@ -281,50 +258,8 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
         call("move_file", mapOf("src" to src, "src_private" to flag(srcPrivate), "dest" to dest.trimEnd('/') + "/", "dest_private" to flag(destPrivate)))
     }
 
-    /** Nahraje soubor na Webshare do složky [folder] (cesta). Vrátí ident nového souboru. */
-    fun upload(
-        name: String,
-        folder: String,
-        private: Boolean,
-        size: Long,
-        open: () -> java.io.InputStream,
-        onProgress: (Long) -> Unit,
-    ): String {
-        val url = call("upload_url", emptyMap()).text("url")
-        if (url.isEmpty()) throw WebshareException("Webshare nevrátil adresu pro nahrání")
-        val client = http.newBuilder()
-            .writeTimeout(0, TimeUnit.SECONDS)
-            .readTimeout(180, TimeUnit.SECONDS)
-            .build()
-
-        fun attempt(field: String): String {
-            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-                .addFormDataPart("name", java.net.URLEncoder.encode(name, "UTF-8"))
-                .addFormDataPart("wst", token)
-                .addFormDataPart("folder", java.net.URLEncoder.encode(folder.trimEnd('/') + "/", "UTF-8"))
-                .addFormDataPart("private", if (private) "1" else "0")
-                .addFormDataPart("adult", "0")
-                .addFormDataPart("total", size.toString())
-                .addFormDataPart(field, name, StreamBody(open, size, onProgress))
-                .build()
-            val raw = client.newCall(Request.Builder().url(url).post(body).build()).execute().use { r ->
-                if (!r.isSuccessful) throw WebshareException("Nahrávání selhalo (HTTP ${r.code})")
-                r.body?.string() ?: ""
-            }
-            return Regex("<ident>([^<]+)</ident>").find(raw)?.groupValues?.get(1)
-                ?: Regex("\"ident\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
-                ?: ""
-        }
-        try {
-            val id = attempt("file").ifEmpty { attempt("data") }
-            if (id.isEmpty()) throw WebshareException("Webshare nahrání nepotvrdil")
-            return id
-        } catch (e: WebshareException) {
-            throw e
-        } catch (e: Exception) {
-            throw WebshareException("Nahrávání se přerušilo. Zkontroluj připojení a zkus to znovu.")
-        }
-    }
+    /** Adresa serveru, kam se nahrává (viz Uploader). */
+    fun uploadUrl(): String = call("upload_url", emptyMap()).text("url").ifEmpty { throw WebshareException("Webshare nevrátil adresu pro nahrání") }
 
     /** Stáhne menší soubor (titulky) do paměti. */
     fun downloadBytes(url: String, maxBytes: Long = 5L * 1024 * 1024): ByteArray {
