@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -272,6 +273,25 @@ class NahledTest {
         tvShot(name, listOf(20)) { App(v) }
     }
     @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun celaTv() = app("p-cela-tv")
+
+    /** Přepnutí tam i zpět jedním klepnutím, bez PINu i když je nastavený, a nic se nenačítá znovu. */
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun prepnutiProfilu() {
+        val v = kidsVm()
+        v.store.pinHash = "x"
+        v.shelves.add(Shelf("x", "Moje řada") { emptyList() }.apply { state = 2 })
+        Access::class.java.declaredMethods.first { it.name.startsWith("setState") }.apply { isAccessible = true }.invoke(Access, Access.State.ALLOWED)
+        set(v, "loggedIn", true)
+        rule.setContent { AppTheme(2, false) { App(v) } }
+        rule.onNodeWithText("Dospělí", substring = true).performClick()
+        rule.waitForIdle()
+        assertEquals(Profile.DOSPELI, Profile.current(app))
+        assertEquals(1, v.shelves.size)
+        rule.onNodeWithText("Děti").performClick()
+        rule.waitForIdle()
+        assertEquals(Profile.DETI, Profile.current(app))
+        assertEquals(3, v.kidTales.size)
+        rule.onNodeWithText("Na co se podíváme?").assertExists()
+    }
 
     @Test fun cestyASlozky() {
         assertEquals("/Filmy/CZ", WsPath.join("/Filmy", "CZ"))

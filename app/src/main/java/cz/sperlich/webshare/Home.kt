@@ -92,7 +92,12 @@ fun HomeTab(
     var showAll by remember { mutableStateOf(false) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(vm.tmdbKey) { vm.loadHome(); vm.loadShelves() }
+    LaunchedEffect(vm.tmdbKey) {
+        vm.loadHome()
+        vm.loadShelves()
+        // Dětskou obrazovku připravit předem, ať je po přepnutí hned plná.
+        if (Profile.kidsUsed(ctx)) { kotlinx.coroutines.delay(5000); vm.loadKids() }
+    }
     var editRows by remember { mutableStateOf(false) }
     if (editRows) ShelvesDialog(vm) { editRows = false }
     LaunchedEffect(vm.watching.toList(), vm.tmdbKey) { vm.watching.take(12).forEach { vm.loadArt(it) } }
@@ -111,7 +116,7 @@ fun HomeTab(
                     image = art?.backdrop.orEmpty().ifEmpty { hero.img },
                     title = art?.title.orEmpty().ifEmpty { hero.showTitle }, line = watchLine(hero), overview = art?.overview.orEmpty(),
                     progress = if (hero.done) null else hero.progress, wide = wide, side = side,
-                    onAccount = if (wide) null else onAccount, onKids = { vm.kidsAsk = true },
+                    onAccount = if (wide) null else onAccount, onKids = { vm.switchProfile(Profile.DETI) },
                 ) {
                     AmberButton(
                         if (hero.done) "Další díl" else "Pokračovat", false,
@@ -129,12 +134,12 @@ fun HomeTab(
                     image = t.backdrop, title = t.title,
                     line = listOf(if (t.type == "tv") "Seriál" else "Film", t.year).filter { it.isNotEmpty() }.joinToString(" · "),
                     overview = t.overview, progress = null, wide = wide, side = side,
-                    onAccount = if (wide) null else onAccount, onKids = { vm.kidsAsk = true },
+                    onAccount = if (wide) null else onAccount, onKids = { vm.switchProfile(Profile.DETI) },
                 ) {
                     AmberButton("Otevřít", false, (if (wide) Modifier.width(210.dp) else Modifier.weight(1f)).focusRequester(first)) { onChart(t) }
                 } else Row(Modifier.fillMaxWidth().padding(start = side, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("PvS Cinema", style = MaterialTheme.typography.titleLarge, fontFamily = Wide, modifier = Modifier.weight(1f))
-                    if (!wide) TextButton(onClick = { vm.kidsAsk = true }) { Text("🧸 Děti") }
+                    if (!wide) TextButton(onClick = { vm.switchProfile(Profile.DETI) }) { Text("🧸 Děti") }
                     if (!wide) IconButton(onClick = onAccount) { Icon(Icons.Filled.Person, "Účet") }
                 }
             }
