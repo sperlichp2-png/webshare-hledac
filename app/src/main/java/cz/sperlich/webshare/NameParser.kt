@@ -100,6 +100,9 @@ object NameParser {
     /** Angličtina přímo napsaná v názvu (ne jen odhad podle „WEB-DL“ a podobných značek). */
     fun saysEn(name: String) = tokens(name).any { it in EN_T }
 
+    /** Popisek zvukové stopy („CZ dabing“, „Český 5.1“, „Czech“). */
+    fun saysCz(label: String) = tokens(label).any { it in CZ_T || it == "ces" || it.startsWith("cesk") || it.startsWith("cestin") }
+
     fun episode(rawName: String): Pair<Int, Int>? {
         // Bez přípony a s mezerami místo teček (kvůli zápisu „Název 1-11“).
         val dot = rawName.lastIndexOf('.')

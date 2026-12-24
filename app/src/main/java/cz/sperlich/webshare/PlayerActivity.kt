@@ -83,7 +83,6 @@ import kotlin.math.roundToInt
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     companion object {
-        val CZ_LABEL = Regex("(?i)(^|[^a-z])(cz|cze|ces|czech|cesk\\w*|česk\\w*|čeština|cestina|čes)([^a-z]|$)")
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_QUERY = "query"
@@ -1296,7 +1295,7 @@ class PlayerActivity : ComponentActivity() {
         labelChecked = ident
         val now = groups.firstOrNull { it.isSelected }?.getTrackFormat(0)?.language.orEmpty()
         if (now.startsWith("cs") || now.startsWith("sk")) return
-        val g = groups.firstOrNull { g -> !g.isSelected && g.isTrackSupported(0) && CZ_LABEL.containsMatchIn(g.getTrackFormat(0).label.orEmpty()) } ?: return
+        val g = groups.firstOrNull { g -> !g.isSelected && g.isTrackSupported(0) && NameParser.saysCz(g.getTrackFormat(0).label.orEmpty()) } ?: return
         ui.post {
             player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build() }
         }

@@ -304,12 +304,13 @@ class NahledTest {
         fun g(n: String, i: FileInfo? = null) = Version(Item.of(file(n, n)), i, cz).group
         assertEquals("Nejspíš CZ", g("Steneci.hlidka.S01E02.1080p.WEB-DL.x264.mkv"))
         assertEquals("CZ dabing", g("Puppy.Watch.S01E02.mkv", audio("cze", "eng")))
+        assertEquals("Nejspíš CZ", g("Štěněcí hlídka S01E02.mkv", audio("und")))
         assertEquals("EN", g("Štěněcí hlídka S01E02.mkv", audio("eng")))
         assertEquals("EN", g("Puppy.Watch.S01E02.1080p.WEB-DL.mkv"))
         assertEquals(null, czechNote(listOf("EN", "CZ dabing")))
         assertEquals("Český dabing jsem nenašel, je to jen s českými titulky a anglicky.", czechNote(listOf("EN", "CZ titulky", "EN")))
         assertEquals("Český dabing jsem nenašel, je to jen anglicky.", czechNote(listOf("EN")))
-        assertTrue(PlayerActivity.CZ_LABEL.containsMatchIn("CZ dabing 5.1") && PlayerActivity.CZ_LABEL.containsMatchIn("Český") && !PlayerActivity.CZ_LABEL.containsMatchIn("Process"))
+        assertTrue(listOf("CZ dabing 5.1", "Český", "Czech", "ČEŠTINA").all { NameParser.saysCz(it) } && listOf("Process", "English", "").none { NameParser.saysCz(it) })
     }
 
     /** Hrálo to anglicky; další díl je na Webshare i česky, jen pod českým názvem. */

@@ -198,9 +198,12 @@ fun czechTitle(titles: List<String>): String? {
     return t.takeIf { it.length >= 3 && titles.drop(1).any { o -> normTitle(o).let { n -> n.length >= 2 && n != t } } }
 }
 
+/** Jazyk stopy není vyplněný. */
+private val UNKNOWN_LANG = setOf("?", "UND", "MIS", "MUL", "ZXX", "UNK")
+
 /** cz = český název podle czechTitle. */
 data class Version(val item: Item, val info: FileInfo?, val cz: String? = null) {
-    val audioLangs: List<String> = info?.audio?.map { langName(it.lang) }?.filter { it != "?" }?.distinct().orEmpty()
+    val audioLangs: List<String> = info?.audio?.map { langName(it.lang) }?.filter { it !in UNKNOWN_LANG }?.distinct().orEmpty()
     val group: String = when {
         "CZ" in audioLangs -> "CZ dabing"
         item.lang == "CZ" -> "CZ dabing"
