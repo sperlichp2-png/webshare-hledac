@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SEARCH = "cz.sperlich.webshare.HLEDAT"
         const val ACTION_FAVORITES = "cz.sperlich.webshare.OBLIBENE"
         const val ACTION_UPDATE = "cz.sperlich.webshare.AKTUALIZOVAT"
+        const val ACTION_FILES = "cz.sperlich.webshare.SOUBORY"
         const val ACTION_NEWS = "cz.sperlich.webshare.NOVINKY"
         const val ACTION_VOICE_PLAY = "cz.sperlich.webshare.HLAS_PUSTIT"
     }
@@ -225,7 +226,7 @@ class MainActivity : ComponentActivity() {
                 android.view.KeyEvent.KEYCODE_SEARCH, android.view.KeyEvent.KEYCODE_VOICE_ASSIST, android.view.KeyEvent.KEYCODE_ASSIST,
             )
         ) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && !Profile.kids(this)) vm.voiceRequest++
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) vm.voiceRequest++
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -247,7 +248,7 @@ class MainActivity : ComponentActivity() {
         }
         Cast.init(this)
         if (isTvDevice(this)) TvReceiverService.start(this)
-        window.decorView.postDelayed({ Hlidac.schedule(applicationContext) }, 5000)
+        window.decorView.postDelayed({ Hlidac.schedule(applicationContext); Uploads.start(applicationContext, androidx.work.ExistingWorkPolicy.KEEP) }, 5000)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
@@ -280,13 +281,19 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (Profile.kids(this) && i?.action in setOf(Intent.ACTION_SEND, ACTION_FAVORITES, ACTION_VOICE_PLAY, ACTION_SEARCH)) {
-            // Hledání a pokyny z telefonu patří dospělým.
-            vm.switchProfile(Profile.DOSPELI)
+            // I text poslaný z telefonu se v dětském profilu hledá mezi pohádkami.
+            when (i?.action) {
+                ACTION_FAVORITES -> vm.tab = TAB_MOJE
+                ACTION_SEARCH -> vm.tab = TAB_SEARCH
+                else -> i?.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.kidsSay(it) }
+            }
+            return
         }
         when (i?.action) {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.searchShared(it) }
             ACTION_FAVORITES -> vm.tab = 2
             ACTION_NEWS -> vm.tab = TAB_HOME
+            ACTION_FILES -> { if (Profile.kids(this)) vm.switchProfile(Profile.DOSPELI); vm.tab = TAB_FILES }
             ACTION_VOICE_PLAY -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.voicePlay = it }
             ACTION_UPDATE -> lifecycleScope.launch {
                 Updater.check()
@@ -329,6 +336,7 @@ fun App(vm: MainViewModel) {
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ctx = LocalContext.current
     fun handleVoice(text: String) {
+        if (Profile.kids(ctx)) return vm.kidsSay(text)
         when (val cmd = Voice.parse(text)) {
             null -> Unit
             is VoiceCmd.Search -> {
@@ -433,10 +441,9 @@ fun App(vm: MainViewModel) {
         } }
     }
 
-    if (kids) KidsHome(
+    if (kids) KidsApp(
         vm, onTitle = { t -> openTitle(t); versions = versions?.copy(autoPlay = if (Cast.connected) "tv" else "phone") },
-        onChart = { t -> openChart(t); versions = versions?.copy(autoPlay = if (Cast.connected) "tv" else "phone") },
-        onPlay = { vm.playNow = it to Profile.DETI },
+        onPlay = { vm.playNow = it to Profile.DETI }, onVoice = voice,
     ) else if (wide) {
         // Na šířku a na tabletu: boční navigace, výsledky ve více sloupcích.
         Row(Modifier.fillMaxSize()) {

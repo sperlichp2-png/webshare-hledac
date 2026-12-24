@@ -196,6 +196,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         WatchNext.update(getApplication())
     }
 
+    // ---------- hledání v dětském profilu ----------
+    var kidsQuery by mutableStateOf("")
+    val kidsFound = mutableStateListOf<TmdbItem>()
+    var kidsBusy by mutableStateOf(false)
+        private set
+    private var kidsSearch: Job? = null
+
+    /** Řečený nebo z telefonu poslaný název („pusť Krtečka“ → Krtečka). */
+    fun kidsSay(text: String) {
+        val q = (Voice.parse(text) as? VoiceCmd.Search)?.query ?: text.lines().firstOrNull { it.isNotBlank() }.orEmpty()
+        tab = TAB_SEARCH
+        searchKids(q)
+    }
+
+    /** Hledá, už když se píše. Ukáže jen rodinné a dětské tituly, které na Webshare opravdu jsou. */
+    fun searchKids(text: String, wait: Long = 0) {
+        kidsQuery = text
+        kidsSearch?.cancel()
+        kidsFound.clear()
+        val q = text.trim()
+        kidsBusy = q.length >= 2
+        if (q.length < 2) return
+        kidsSearch = viewModelScope.launch {
+            kotlinx.coroutines.delay(wait)
+            val list = findAny(q).filter { forKids(it) }
+            val ok = list.map { i -> async(Dispatchers.IO) { try { countOnWebshare(i) > 0 } catch (e: WebshareException) { false } } }
+            list.forEachIndexed { n, i -> if (ok[n].await()) kidsFound.add(i) }
+            kidsBusy = false
+        }
+    }
+
     val kidTales = mutableStateListOf<TmdbItem>()
     val kidShows = mutableStateListOf<TmdbItem>()
     val kidMovies = mutableStateListOf<TmdbItem>()
@@ -934,52 +965,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return if (error.isEmpty()) "$done: $ok" else "$done $ok z ${l.size}. $error"
     }
 
-    var uploading by mutableStateOf(false)
-        private set
-    var uploadName by mutableStateOf("")
-        private set
-    var uploadProgress by mutableStateOf(0f)
-        private set
-    var uploadMsg by mutableStateOf<String?>(null)
-        private set
-
-    fun uploadMy(uri: android.net.Uri, name: String, size: Long, private: Boolean) {
-        if (uploading) return
-        val folder = myPath
-        val cr = getApplication<Application>().contentResolver
-        uploading = true
-        uploadName = name
-        uploadProgress = 0f
-        uploadMsg = null
-        viewModelScope.launch {
-            try {
-                val ident = withContext(Dispatchers.IO) {
-                    api.upload(
-                        name, folder, private, size,
-                        open = { cr.openInputStream(uri) ?: throw WebshareException("Soubor nejde otevřít") },
-                        onProgress = { done ->
-                            val pr = (done.toFloat() / size).coerceIn(0f, 1f)
-                            if (pr - uploadProgress >= 0.01f || pr >= 1f) {
-                                viewModelScope.launch { uploadProgress = pr }
-                            }
-                        },
-                    )
-                }
-                // Ověřit, že soubor ve složce opravdu je a pod správným jménem.
-                val there = withContext(Dispatchers.IO) { api.myFiles(folder, private, "created", "desc").files.firstOrNull { it.ident == ident } }
-                if (there != null && there.name != name) withContext(Dispatchers.IO) { api.renameFile(ident, name) }
-                uploadMsg = if (there != null) "✔ Nahráno: $name" else "✔ Nahráno: $name. Ve složce se objeví, až ho Webshare zpracuje."
-                loadMy()
-            } catch (e: WebshareException) {
-                uploadMsg = "✖ ${e.message}"
-            } catch (e: Exception) {
-                uploadMsg = "✖ Nahrávání selhalo"
-            } finally {
-                uploading = false
-            }
-        }
-    }
-
     // ---------- historie a oblíbené ----------
     fun removeHistory(q: String) {
         history.clear()
@@ -1037,3 +1022,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.saveFavorites(favorites.toList())
     }
 }
+
+/** Titul vhodný pro děti podle žánru v TMDB (Rodinný, Pro děti). Samotná animace nestačí, to je i South Park. */
+fun forKids(t: TmdbItem) = t.genres.any { it == "Rodinný" || it == "Pro děti" }

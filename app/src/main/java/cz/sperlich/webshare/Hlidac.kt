@@ -228,7 +228,7 @@ fun WatchForButton(t: FavTitle, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun rememberNotifyAsk(): () -> Unit {
+fun rememberNotifyAsk(): () -> Unit {
     val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { if (android.os.Build.VERSION.SDK_INT >= 33 && !isTvDevice(ctx)) launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }

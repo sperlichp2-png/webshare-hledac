@@ -224,8 +224,8 @@ class NahledTest {
         v.reloadLists()
         return v
     }
-    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun detiTv() { val v = kidsVm(); tvShot("k-deti-tv", listOf(20, 20)) { KidsHome(v, {}, {}, {}) } }
-    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiTelefon() { val v = kidsVm(); shot("l-deti-telefon") { KidsHome(v, {}, {}, {}) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun detiTv() { val v = kidsVm(); tvShot("k-deti-tv", listOf(20, 20)) { KidsApp(v, {}, {}, {}) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiTelefon() { val v = kidsVm(); shot("l-deti-telefon") { KidsApp(v, {}, {}, {}) } }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun hlidaneTelefon() {
         val v = vm()
         Hlidac.save(app, listOf(FavTitle(false, "Zlatovláska", "Zlatovláska", 5, year = "1973"), FavTitle(true, "Dlouhý seriál", "Dlouhý seriál", 6, year = "1989")))
@@ -292,6 +292,90 @@ class NahledTest {
         assertEquals(3, v.kidTales.size)
         rule.onNodeWithText("Na co se podíváme?").assertExists()
     }
+
+    // ---------- nahrávání ----------
+    /** Napodobený server: skládá soubor podle offsetu; umí spadnout nebo neposlat odpověď. */
+    private class FakeUpload(val total: Int, val failOn: Set<Int> = emptySet(), val answer: String = "{\"jsonrpc\":\"2.0\",\"result\":null,\"ident\":\"abc123\"}") : okhttp3.mockwebserver.Dispatcher() {
+        val data = ByteArray(total)
+        val offsets = java.util.Collections.synchronizedList(ArrayList<Long>())
+        var fields = mapOf<String, String>()
+        override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+            val b = request.getHeader("Content-Type")!!.substringAfter("boundary=")
+            val r = okhttp3.MultipartReader(request.body, b)
+            val f = HashMap<String, String>()
+            var part = ByteArray(0)
+            while (true) {
+                val p = r.nextPart() ?: break
+                val n = Regex("name=\"([^\"]+)\"").find(p.headers["Content-Disposition"]!!)!!.groupValues[1]
+                if (n == "file") part = p.body.readByteArray() else f[n] = p.body.readUtf8()
+            }
+            val off = f["offset"]!!.toLong()
+            offsets.add(off)
+            if (offsets.size in failOn) return okhttp3.mockwebserver.MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+            part.copyInto(data, off.toInt())
+            fields = f
+            return okhttp3.mockwebserver.MockResponse().setBody(if (off + part.size >= total) answer else "{\"jsonrpc\":\"2.0\",\"result\":null}")
+        }
+    }
+
+    private fun upload(fake: FakeUpload, file: ByteArray, from: Long = 0, progress: MutableList<Long> = ArrayList()): Result<String> {
+        val s = okhttp3.mockwebserver.MockWebServer().apply { dispatcher = fake; start() }
+        try {
+            val u = Upload("1", "x", "Zlatovláska (1973) č+.mkv", "/zlatovláska", true, file.size.toLong(), from)
+            return runCatching {
+                kotlinx.coroutines.runBlocking {
+                    Uploader(s.url("/api/upload/index.php").toString(), "TOKEN", 1000, { 1 })
+                        .send(u, { at -> file.inputStream().apply { skip(at) } }, { }, { progress.add(it) })
+                }
+            }
+        } finally { s.shutdown() }
+    }
+
+    @Test fun nahravaniPoCastech() {
+        val file = ByteArray(3500) { (it % 251).toByte() }
+        // Výpadek uprostřed (2. požadavek): zopakuje se jen ta část, soubor je celý a nic se neposílá podruhé.
+        val f = FakeUpload(3500, setOf(2))
+        val done = ArrayList<Long>()
+        assertEquals("abc123", upload(f, file, progress = done).getOrThrow())
+        assertTrue(file.contentEquals(f.data))
+        assertEquals(listOf(0L, 1000L, 1000L, 2000L, 3000L), f.offsets.toList())
+        assertEquals(listOf(1000L, 2000L, 3000L, 3500L), done)
+        assertEquals("3500", f.fields["total"])
+        assertEquals("1", f.fields["private"])
+        assertEquals("/zlatovláska/", java.net.URLDecoder.decode(f.fields["folder"], "UTF-8"))
+        assertEquals("Zlatovláska (1973) č+.mkv", java.net.URLDecoder.decode(f.fields["name"], "UTF-8"))
+        // Po ukončení appky se naváže na potvrzenou část.
+        val g = FakeUpload(3500)
+        upload(g, file, from = 2000).getOrThrow()
+        assertEquals(listOf(2000L, 3000L), g.offsets.toList())
+        // Odpověď bez identu nesmí spustit nové nahrávání (dřív se celý soubor poslal potichu znovu).
+        val h = FakeUpload(3500, answer = "{\"result\":null}")
+        assertEquals("", upload(h, file).getOrThrow())
+        assertEquals(4, h.offsets.size)
+        // Odmítnutí serveru se ukáže i s důvodem.
+        val e = upload(FakeUpload(900, answer = "{\"error\":{\"code\":103,\"message\":\"Nedostatek místa\"}}"), file.copyOf(900)).exceptionOrNull()
+        assertEquals("Nedostatek místa", e?.message)
+        assertEquals("37 % · 4 MB/s · zbývá 3 min", uploadLine(370L shl 20, 1000L shl 20, 4L shl 20))
+    }
+
+    @Test fun frontaNahravani() {
+        val u = Upload("a", "content://x", "Film.mkv", "/", true, 100, 40, Upload.State.RUNNING, "")
+        app.getSharedPreferences("nahravani", 0).edit().putString("fronta", "[{\"id\":\"a\",\"uri\":\"content://x\",\"name\":\"Film.mkv\",\"folder\":\"/\",\"private\":true,\"size\":100,\"sent\":40,\"state\":\"RUNNING\",\"msg\":\"\"}]").commit()
+        Uploads::class.java.getDeclaredField("cache").apply { isAccessible = true }.set(Uploads, null)
+        assertEquals(listOf(u), Uploads.read(app))
+        assertTrue(Uploads.read(app)[0].active)
+    }
+
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiHledani() {
+        val v = kidsVm()
+        v.kidsQuery = "krtek"
+        v.kidsFound.addAll(v.kidTales)
+        v.tab = TAB_SEARCH
+        shot("q-deti-hledat") { KidsApp(v, {}, {}, {}) }
+        assertTrue(forKids(TmdbItem(1, "tv", "a", "a", "", "", "", "", 0.0, 0, listOf("Animovaný", "Pro děti"))))
+        assertFalse(forKids(TmdbItem(1, "tv", "a", "a", "", "", "", "", 0.0, 0, listOf("Animovaný", "Komedie"))))
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun detiOblibeneTv() { val v = kidsVm(); v.tab = TAB_MOJE; tvShot("r-deti-oblibene", emptyList()) { KidsApp(v, {}, {}, {}) } }
 
     @Test fun cestyASlozky() {
         assertEquals("/Filmy/CZ", WsPath.join("/Filmy", "CZ"))
