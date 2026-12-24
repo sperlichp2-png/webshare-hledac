@@ -14,13 +14,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +71,12 @@ import java.util.concurrent.TimeUnit
 data class Upload(
     val id: String, val uri: String, val name: String, val folder: String, val private: Boolean, val size: Long,
     val sent: Long = 0, val state: State = State.WAITING, val msg: String = "",
+    /** Identifikátor od serveru z první části; další části ho musí nést, jinak je server nemá kam přidat. */
+    val ident: String = "",
+    /** Záložní způsob: celý soubor jedním požadavkem. */
+    val whole: Boolean = false,
+    /** Co odpovídal server (posledních pár řádků) – pro hledání chyby. */
+    val log: String = "",
 ) {
     enum class State { WAITING, RUNNING, FINISHING, DONE, FAILED }
 
@@ -89,6 +102,7 @@ object Uploads {
                     Upload(
                         o.getString("id"), o.getString("uri"), o.getString("name"), o.getString("folder"), o.getBoolean("private"), o.getLong("size"),
                         o.optLong("sent"), Upload.State.valueOf(o.getString("state")), o.optString("msg"),
+                        o.optString("ident"), o.optBoolean("whole"), o.optString("log"),
                     )
                 }
             }
@@ -103,6 +117,7 @@ object Uploads {
         val a = JSONArray(l.map { u ->
             JSONObject().put("id", u.id).put("uri", u.uri).put("name", u.name).put("folder", u.folder).put("private", u.private)
                 .put("size", u.size).put("sent", u.sent).put("state", u.state.name).put("msg", u.msg)
+                .put("ident", u.ident).put("whole", u.whole).put("log", u.log)
         })
         prefs(ctx).edit().putString("fronta", a.toString()).commit()
         changed()
@@ -110,6 +125,11 @@ object Uploads {
 
     @Synchronized
     fun update(ctx: Context, id: String, f: (Upload) -> Upload) = save(ctx, read(ctx).map { if (it.id == id) f(it) else it })
+
+    fun log(ctx: Context, id: String, line: String) {
+        val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
+        update(ctx, id) { it.copy(log = (it.log.lines().filter { l -> l.isNotEmpty() } + "$at $line").takeLast(25).joinToString("\n")) }
+    }
 
     fun progress(id: String, sent: Long, speed: Long) {
         live = Triple(id, sent, speed)
@@ -124,7 +144,7 @@ object Uploads {
     }
 
     fun retry(ctx: Context, id: String) {
-        update(ctx, id) { it.copy(state = Upload.State.WAITING, msg = "") }
+        update(ctx, id) { it.copy(state = Upload.State.WAITING, msg = "", whole = false) }
         start(ctx)
     }
 
@@ -150,40 +170,80 @@ object Uploads {
     }
 }
 
-/** Odeslání souboru po částech tak, jak to dělá web Webshare: každá část nese svou pozici (offset) a celkovou velikost. */
-class Uploader(private val url: String, private val token: String, private val chunk: Long = CHUNK, private val pause: (Int) -> Long = { PAUSES[it] }) {
+/**
+ * Odeslání souboru po částech. První část vrátí ident a každá další ho nese spolu se svou pozicí (offset), viz API Webshare „upload“.
+ * Když server části nepřijímá, vyhodí NeedWhole a soubor se pošle celý jedním požadavkem.
+ */
+class Uploader(
+    private val url: String, private val token: String, private val chunk: Long = CHUNK,
+    /** Kolik bajtů má server u rozdělaného souboru; null = neví se. */
+    private val received: (String) -> Long? = { null },
+    private val log: (String) -> Unit = {},
+    private val pause: (Int) -> Long = { PAUSES[it] },
+) {
     /** Server odpověděl, že soubor nepřijme; opakovat nemá smysl. */
     class Refused(msg: String) : Exception(msg)
+    /** Po částech to nejde. ident = nedokončené soubory k úklidu. */
+    class NeedWhole(val idents: List<String>, why: String) : Exception(why)
 
     /** Vrátí ident souboru; prázdný = server přijal všechno, ale ident neposlal (hledá se pak ve složce). */
-    suspend fun send(u: Upload, open: (Long) -> InputStream, onBytes: (Long) -> Unit, onChunk: (Long) -> Unit): String {
-        var offset = u.sent.coerceIn(0, u.size)
-        if (offset >= u.size) offset = 0
+    suspend fun send(u: Upload, open: (Long) -> InputStream, onBytes: (Long) -> Unit, onChunk: (Long, String) -> Unit): String {
+        var ident = if (u.whole) "" else u.ident
+        // Bez identu se nedá navázat.
+        var offset = if (ident.isEmpty() || u.sent >= u.size) 0L else u.sent.coerceAtLeast(0)
+        if (offset == 0L) ident = ""
         var fails = 0
+        var proven = false
         while (true) {
             currentCoroutineContext().ensureActive()
-            val len = minOf(chunk, u.size - offset)
-            val answer = try {
-                post(u, offset, len, open, onBytes)
+            val len = if (u.whole) u.size else minOf(chunk, u.size - offset)
+            val where = if (u.whole) "celý" else "$offset+$len"
+            val got = try {
+                post(u, offset, len, ident, open, onBytes)
             } catch (e: EOFException) {
                 throw e
             } catch (e: java.io.FileNotFoundException) {
                 throw e
+            } catch (e: Refused) {
+                log("$where odmítnuto: ${e.message}")
+                if (offset > 0) throw NeedWhole(listOf(ident), e.message.orEmpty())
+                throw e
             } catch (e: IOException) {
-                // Výpadek: počkat a poslat stejnou část znovu. Hotové části se neposílají.
-                if (fails >= PAUSES.size) throw e
-                onBytes(offset)
+                currentCoroutineContext().ensureActive()
+                log("$where výpadek: ${e.javaClass.simpleName} ${e.message.orEmpty()}".take(200))
+                if (fails >= (if (u.whole) 2 else PAUSES.size)) throw e
                 delay(pause(fails++))
+                // Část mohla dorazit a ztratit se jen odpověď.
+                if (ident.isNotEmpty() && offset + len < u.size && received(ident) == offset + len) {
+                    offset += len
+                    onChunk(offset, ident)
+                } else onBytes(offset)
                 continue
             }
             fails = 0
+            val last = offset + len >= u.size
+            if (last && !u.whole && ident.isNotEmpty() && got.isNotEmpty() && got != ident) throw NeedWhole(listOf(ident, got), "server založil jiný soubor")
+            if (last) {
+                onChunk(u.size, got.ifEmpty { ident })
+                return got.ifEmpty { ident }
+            }
+            if (ident.isEmpty()) {
+                ident = got
+                if (ident.isEmpty()) throw NeedWhole(emptyList(), "server neposlal ident")
+            } else if (got.isNotEmpty() && got != ident) throw NeedWhole(listOf(ident, got), "server založil jiný soubor")
+            // Po druhé části ověřit, že server opravdu skládá jeden soubor, a nepřepisuje ho – ať se neposílají gigabajty zbytečně.
+            if (offset > 0 && !proven) {
+                val have = received(ident)
+                log("server má $have, posláno ${offset + len}")
+                if (have != null && have > 0 && have <= offset) throw NeedWhole(listOf(ident), "server části neskládá")
+                proven = true
+            }
             offset += len
-            onChunk(offset)
-            if (offset >= u.size) return answer
+            onChunk(offset, ident)
         }
     }
 
-    private suspend fun post(u: Upload, offset: Long, len: Long, open: (Long) -> InputStream, onBytes: (Long) -> Unit): String {
+    private suspend fun post(u: Upload, offset: Long, len: Long, ident: String, open: (Long) -> InputStream, onBytes: (Long) -> Unit): String {
         fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("name", enc(u.name))
@@ -192,7 +252,11 @@ class Uploader(private val url: String, private val token: String, private val c
             .addFormDataPart("private", if (u.private) "1" else "0")
             .addFormDataPart("adult", "0")
             .addFormDataPart("total", u.size.toString())
-            .addFormDataPart("offset", offset.toString())
+            .apply {
+                if (!u.whole) addFormDataPart("offset", offset.toString())
+                if (ident.isNotEmpty()) addFormDataPart("ident", ident)
+            }
+            // Soubor musí být poslední.
             .addFormDataPart("file", u.name, Part(open, offset, len, onBytes))
             .build()
         val call = client.newCall(Request.Builder().url(url).header("Accept", "application/json, text/plain, */*").post(body).build())
@@ -205,6 +269,8 @@ class Uploader(private val url: String, private val token: String, private val c
                 killer.cancel()
             }
         }
+        val clean = if (token.isEmpty()) raw else raw.replace(token, "…")
+        log("${if (u.whole) "celý" else "$offset+$len"} → HTTP $code ${clean.replace(Regex("\\s+"), " ").take(240)}")
         if (code >= 500 || code == 408 || code == 429) throw IOException("HTTP $code")
         if (code !in 200..299) throw Refused("Webshare nahrávání odmítl (HTTP $code)")
         error(raw)?.let { throw Refused(it) }
@@ -237,7 +303,7 @@ class Uploader(private val url: String, private val token: String, private val c
         // Bez tichého opakování uvnitř OkHttp: to by poslalo data znovu a ukazatel by stál.
         private val client by lazy {
             OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.MINUTES).retryOnConnectionFailure(false).build()
+                .readTimeout(30, TimeUnit.MINUTES).retryOnConnectionFailure(false).build()
         }
 
         fun ident(raw: String): String = Regex("<ident>([^<]+)</ident>").find(raw)?.groupValues?.get(1)
@@ -269,10 +335,14 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 run(u)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: Uploader.NeedWhole) {
+                Uploads.log(app, u.id, "po částech to nejde (${e.message}), posílám celý soubor")
+                // Uklidit po sobě nedokončené kusy, které tohle nahrávání na Webshare založilo.
+                Storage(app).let { WebshareApi(it.token, it.deviceUuid) }.let { api -> e.idents.filter { it.isNotEmpty() }.forEach { try { api.removeFile(it) } catch (x: WebshareException) { /* nevadí */ } } }
+                if (u.whole) fail(u, "Webshare soubor uložil jen zčásti.")
+                else Uploads.update(app, u.id) { it.copy(sent = 0, ident = "", whole = true, state = Upload.State.WAITING, msg = "") }
             } catch (e: Uploader.Refused) {
-                // Navázání mohlo selhat proto, že server mezitím rozdělané nahrávání zahodil: jednou zkusit od začátku.
-                if (u.sent > 0) Uploads.update(app, u.id) { it.copy(sent = 0, state = Upload.State.WAITING) }
-                else fail(u, e.message.orEmpty())
+                fail(u, e.message.orEmpty())
             } catch (e: SecurityException) {
                 fail(u, "Telefon už nedovolí soubor číst, vyber ho znovu.")
             } catch (e: java.io.FileNotFoundException) {
@@ -295,11 +365,17 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val st = Storage(app)
         val api = WebshareApi(st.token, st.deviceUuid)
         Uploads.update(app, u.id) { it.copy(state = Upload.State.RUNNING, msg = "") }
+        if (u.private && u.sent == 0L) try {
+            val me = api.userData()
+            if (me.privateSpace > 0 && me.privateBytes + u.size > me.privateSpace) throw Uploader.Refused(
+                "Do soukromého úložiště se nevejde: volných je ${humanSize((me.privateSpace - me.privateBytes).coerceAtLeast(0))} z ${humanSize(me.privateSpace)}, soubor má ${humanSize(u.size)}."
+            )
+        } catch (e: WebshareException) { /* místo se nepodařilo zjistit, zkusit nahrát */ }
         val url = try { api.uploadUrl() } catch (e: WebshareException) { if (Rescue.hopeless(e) && e.code.isEmpty()) throw IOException(e.message) else throw Uploader.Refused(e.message.orEmpty()) }
         var shown = 0L
         val began = System.currentTimeMillis()
         // Všechno už odesláno a appku mezitím systém ukončil: jen ověřit výsledek, neposílat znovu.
-        val ident = if (u.sent >= u.size) "" else Uploader(url, st.token).send(
+        val ident = if (u.sent >= u.size) u.ident else Uploader(url, st.token, received = { api.uploadedBytes(it) }, log = { Uploads.log(app, u.id, it) }).send(
             u, open = { at -> stream(Uri.parse(u.uri), at) },
             onBytes = { sent ->
                 val now = System.currentTimeMillis()
@@ -310,13 +386,13 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     nm.notify(ID, info(u, sent, speed).notification)
                 }
             },
-            onChunk = { sent -> Uploads.update(app, u.id) { it.copy(sent = sent, state = if (sent >= u.size) Upload.State.FINISHING else Upload.State.RUNNING) } },
+            onChunk = { sent, ident -> Uploads.update(app, u.id) { it.copy(sent = sent, ident = ident, state = if (sent >= u.size) Upload.State.FINISHING else Upload.State.RUNNING) } },
         )
         // Hotovo je, až když je soubor opravdu ve složce.
         Uploads.update(app, u.id) { it.copy(state = Upload.State.FINISHING) }
         val ok = try { settle(api, u, ident) } catch (e: WebshareException) { ident.isNotEmpty() }
         if (!ok && ident.isEmpty()) {
-            Uploads.update(app, u.id) { it.copy(sent = 0) }
+            Uploads.update(app, u.id) { it.copy(sent = 0, ident = "") }
             return fail(u, "Webshare soubor přijal, ale nepotvrdil ho. Podívej se za chvíli do složky, jestli tam je.")
         }
         Uploads.update(app, u.id) { it.copy(sent = u.size, state = Upload.State.DONE, msg = if (ok) "" else "Ve složce se objeví, až ho Webshare zpracuje.") }
@@ -329,6 +405,8 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         for (wait in longArrayOf(0, 4_000, 10_000, 20_000, 30_000)) {
             delay(wait)
             api.myFiles(u.folder, u.private, "created", "desc").files.mine()?.let { f ->
+                Uploads.log(app, u.id, "ve složce: ${f.name}, ${f.size} z ${u.size} B")
+                if (f.size in 1 until u.size) throw Uploader.NeedWhole(listOf(f.ident), "ve složce je jen část")
                 if (f.name != u.name) api.renameFile(f.ident, u.name)
                 return true
             }
@@ -361,6 +439,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     private fun fail(u: Upload, why: String) {
+        Uploads.log(app, u.id, "konec: $why")
         Uploads.update(app, u.id) { it.copy(state = Upload.State.FAILED, msg = why) }
         note(u.name, "Nahrání selhalo: $why", u.id)
     }
@@ -407,12 +486,28 @@ fun UploadCards(ctx: Context = LocalContext.current) {
     val cs = MaterialTheme.colorScheme
     val list = Uploads.list(ctx)
     if (list.isEmpty()) return
+    var details by remember { mutableStateOf<String?>(null) }
+    list.firstOrNull { it.id == details }?.let { u ->
+        AlertDialog(
+            modifier = Modifier.tvFocusFrame(), onDismissRequest = { details = null },
+            title = { Text("Co odpověděl Webshare") },
+            text = { Text(u.log.ifEmpty { "Zatím nic." }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = "PvS Cinema ${BuildConfig.VERSION_NAME}, ${humanSize(u.size)}, ${if (u.private) "soukromé" else "veřejné"}\n${u.log}"
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Poslat záznam"))
+                }) { Text("Sdílet") }
+            },
+            dismissButton = { TextButton(onClick = { details = null }) { Text("Zavřít") } },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         list.forEach { u ->
             Surface(shape = RoundedCornerShape(12.dp), color = if (u.state == Upload.State.FAILED) cs.errorContainer else cs.secondaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(u.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (u.log.isNotEmpty() && u.state != Upload.State.DONE) TextButton(onClick = { details = u.id }) { Text("Záznam") }
                         if (u.state == Upload.State.FAILED) TextButton(onClick = { Uploads.retry(ctx, u.id) }) { Text("Znovu") }
                         TextButton(onClick = { Uploads.remove(ctx, u.id) }) { Text(if (u.active) "Zrušit" else "Skrýt") }
                     }
