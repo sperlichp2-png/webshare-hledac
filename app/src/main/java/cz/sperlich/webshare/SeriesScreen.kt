@@ -130,7 +130,8 @@ fun EpisodeCard(
         Column(Modifier.alpha(dim).clip(RoundedCornerShape(10.dp)).clickable(enabled = there, onClick = onClick).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             EpisodePicture(picture, badge, seen, progress, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
             Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(info, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            val langs = NameParser.LANGS.filter { l -> files.any { it.lang == l } }.joinToString(", ")
+            Text(if (langs.isEmpty()) info else "$info · $langs", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     } else {
         Row(

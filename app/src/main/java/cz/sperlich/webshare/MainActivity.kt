@@ -442,8 +442,7 @@ fun App(vm: MainViewModel) {
     }
 
     if (kids) KidsApp(
-        vm, onTitle = { t -> openTitle(t); versions = versions?.copy(autoPlay = if (Cast.connected) "tv" else "phone") },
-        onPlay = { vm.playNow = it to Profile.DETI }, onVoice = voice,
+        vm, onTitle = openTitle, onPlay = { vm.askResume(it, Cast.connected) }, onVoice = voice,
     ) else if (wide) {
         // Na šířku a na tabletu: boční navigace, výsledky ve více sloupcích.
         Row(Modifier.fillMaxSize()) {
@@ -498,7 +497,7 @@ fun App(vm: MainViewModel) {
             }
         }
     }
-    ResumeDialog(vm) { versions = it }
+    ResumeDialog(vm, onSeries = { seriesReq = it }) { versions = it }
     LaunchedEffect(Sync.version) { if (Sync.version > 0) vm.reloadLists() }
     if (isTv) PairCodeDialog() else PairDialog()
     LaunchedEffect(vm.openFav) { vm.openFav?.let { openTitle(it); vm.openFav = null } }

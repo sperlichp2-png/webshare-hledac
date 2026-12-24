@@ -174,10 +174,10 @@ class NahledTest {
             .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
         rule.runOnUiThread { v.askResume(v.watching[0], false) }
         rule.waitForIdle()
-        assertEquals(listOf("Pokračovat od 23:20", "Od začátku", "Vybrat jinou kvalitu", "Zavřít"), texts())
+        assertEquals(listOf("Pokračovat od 23:20", "Od začátku", "Vybrat jiný díl", "Jiný jazyk nebo kvalita", "Zavřít"), texts())
         rule.runOnUiThread { v.askResume(v.watching[2], false) }
         rule.waitForIdle()
-        assertEquals(listOf("Pustit další díl", "Znovu tento díl", "Vybrat kvalitu dalšího dílu", "Zavřít"), texts())
+        assertEquals(listOf("Pustit další díl", "Znovu tento díl", "Vybrat jiný díl", "Jazyk a kvalita dalšího dílu", "Zavřít"), texts())
         val r = versionsFor(v, v.watching[0], false)
         assertEquals(2 to 4, r.episode)
         assertEquals(1_400_000L, r.resumeAt)
@@ -291,6 +291,63 @@ class NahledTest {
         assertEquals(Profile.DETI, Profile.current(app))
         assertEquals(3, v.kidTales.size)
         rule.onNodeWithText("Na co se podíváme?").assertExists()
+    }
+
+    // ---------- čeština u dětí ----------
+    private fun audio(vararg l: String) = FileInfo(1000, 1280, 720, "H264", l.map { AudioTrack("AAC", 2, it) }, true)
+
+    @Test fun cestinaSkupiny() {
+        val cz = czechTitle(listOf("Štěněcí hlídka", "Puppy Watch"))
+        assertEquals("steneci hlidka", cz)
+        assertEquals(null, czechTitle(listOf("Krtek", "Krtek")))
+        assertEquals(null, czechTitle(listOf("Detective", "名探偵")))
+        fun g(n: String, i: FileInfo? = null) = Version(Item.of(file(n, n)), i, cz).group
+        assertEquals("Nejspíš CZ", g("Steneci.hlidka.S01E02.1080p.WEB-DL.x264.mkv"))
+        assertEquals("CZ dabing", g("Puppy.Watch.S01E02.mkv", audio("cze", "eng")))
+        assertEquals("EN", g("Štěněcí hlídka S01E02.mkv", audio("eng")))
+        assertEquals("EN", g("Puppy.Watch.S01E02.1080p.WEB-DL.mkv"))
+        assertEquals(null, czechNote(listOf("EN", "CZ dabing")))
+        assertEquals("Český dabing jsem nenašel, je to jen s českými titulky a anglicky.", czechNote(listOf("EN", "CZ titulky", "EN")))
+        assertEquals("Český dabing jsem nenašel, je to jen anglicky.", czechNote(listOf("EN")))
+        assertTrue(PlayerActivity.CZ_LABEL.containsMatchIn("CZ dabing 5.1") && PlayerActivity.CZ_LABEL.containsMatchIn("Český") && !PlayerActivity.CZ_LABEL.containsMatchIn("Process"))
+    }
+
+    /** Hrálo to anglicky; další díl je na Webshare i česky, jen pod českým názvem. */
+    @Test fun dalsiDilDetemCesky() {
+        val web = listOf("Puppy.Watch.S01E02.1080p.EN.mkv", "Steneci hlidka S01E02 CZ dabing 720p.mkv", "Puppy Watch S01E03 1080p EN.mkv", "Puppy Watch S01E03 720p.mkv").map { file(it, it) }
+        val search = { q: String, o: Int -> if (o > 0) emptyList() else web.filter { f -> normTitle(q).split(' ').all { it in normTitle(f.name) } } }
+        val both = listOf("Štěněcí hlídka", "Puppy Watch")
+        val now = "Puppy.Watch.S01E01.1080p.EN.mkv"
+        assertEquals("Steneci hlidka S01E02 CZ dabing 720p.mkv", NextEpisode.find(search, both, now, false, true) { null }?.f?.name)
+        assertEquals("Puppy.Watch.S01E02.1080p.EN.mkv", NextEpisode.find(search, listOf("Puppy Watch"), now, false, false) { null }?.f?.name)
+        // Čeština jen ve zvuku souboru, v názvu nic.
+        assertEquals("Puppy Watch S01E03 720p.mkv", NextEpisode.find(search, both, "Puppy.Watch.S01E02.EN.mkv", false, true) { if ("720p" in it.f.name) audio("cze") else audio("eng") }?.f?.name)
+    }
+
+    /** U dětí je vidět výběr verzí a odpověď, jestli je to česky. */
+    private fun detiVyber(names: List<String>, checked: Int, onPlay: (Item, Boolean) -> Unit = { _, _ -> }): @Composable () -> Unit {
+        val v = kidsVm()
+        val l = names.map { Version(Item.of(file(it, it)), null) }
+        return { MoviePage(v, "Kouzelný les", TmdbItem(9, "movie", "Kouzelný les", "Magic Forest", "2024", "Pohádka o lese.", "", "", 7.8, 900, emptyList()), false, null, l, null, checked, 3, null, FavTitle(false, "Kouzelný les", "Kouzelný les"), {}, onPlay, {}) }
+    }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiVyberTelefon() {
+        val c = detiVyber(listOf("Magic.Forest.2024.1080p.EN.mkv", "Magic.Forest.2024.720p.EN.mkv"), 3)
+        shot("t-deti-vyber") { c() }
+        rule.onNodeWithText("Český dabing jsem nenašel, je to jen anglicky.").assertExists()
+        rule.onNodeWithText("Vybrat verzi (2)").assertExists()
+    }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun detiVyberTv() {
+        val c = detiVyber(listOf("Kouzelny.les.2024.1080p.CZ.dabing.mkv", "Kouzelny.les.2024.720p.CZ.dabing.mkv", "Magic.Forest.2024.1080p.EN.mkv"), 0)
+        tvShot("u-deti-vyber-tv", listOf(22)) { c() }
+        rule.onNodeWithText("Pustit").assertExists()
+    }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun detiCekaNaCestinu() {
+        var hraje = false
+        val c = detiVyber(listOf("Magic.Forest.2024.1080p.EN.mkv"), 0) { _, _ -> hraje = true }
+        rule.setContent { AppTheme(2, false) { c() } }
+        rule.onNodeWithText("Hledám češtinu…").performClick()
+        rule.waitForIdle()
+        assertFalse(hraje)
     }
 
     // ---------- disky v síti ----------

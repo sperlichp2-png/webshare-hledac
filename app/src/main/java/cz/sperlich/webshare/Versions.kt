@@ -177,9 +177,12 @@ fun seasonsWord(n: Int) = if (n == 1) "série" else if (n in 2..4) "série" else
 fun versionsWord(n: Int) = if (n == 1) "verze" else if (n in 2..4) "verze" else "verzí"
 
 // ======================= nabídka verzí (jako v Kodi) =======================
-private val LANG_GROUPS = listOf("CZ dabing", "CZ titulky", "SK", "EN", "Ostatní")
+private val LANG_GROUPS = listOf("CZ dabing", "Nejspíš CZ", "CZ titulky", "SK", "EN", "Ostatní")
+/** Děti titulky nečtou, slovenský dabing je pro ně lepší. */
+private val KIDS_GROUPS = listOf("CZ dabing", "Nejspíš CZ", "SK", "CZ titulky", "EN", "Ostatní")
+fun groupRank(group: String, kids: Boolean) = (if (kids) KIDS_GROUPS else LANG_GROUPS).indexOf(group)
 private val GROUP_COLORS = mapOf(
-    "CZ dabing" to Color(0xFFD32F2F), "CZ titulky" to Color(0xFFAD1457), "SK" to Color(0xFF00897B),
+    "CZ dabing" to Color(0xFFD32F2F), "Nejspíš CZ" to Color(0xFFC2553A), "CZ titulky" to Color(0xFFAD1457), "SK" to Color(0xFF00897B),
     "EN" to Color(0xFF1E88E5), "Ostatní" to Color(0xFF757575),
 )
 
@@ -189,14 +192,23 @@ fun tvAudioOk(format: String): Boolean {
     return listOf("AAC", "MPEG", "MP3", "OPUS", "VORBIS", "FLAC").any { f.contains(it) } && !f.contains("AC-3") && !f.contains("AC3")
 }
 
-data class Version(val item: Item, val info: FileInfo?) {
+/** Český název titulu, když se liší od původního. Soubor pojmenovaný česky bývá česky i namluvený. */
+fun czechTitle(titles: List<String>): String? {
+    val t = normTitle(titles.firstOrNull().orEmpty())
+    return t.takeIf { it.length >= 3 && titles.drop(1).any { o -> normTitle(o).let { n -> n.length >= 2 && n != t } } }
+}
+
+/** cz = český název podle czechTitle. */
+data class Version(val item: Item, val info: FileInfo?, val cz: String? = null) {
     val audioLangs: List<String> = info?.audio?.map { langName(it.lang) }?.filter { it != "?" }?.distinct().orEmpty()
     val group: String = when {
         "CZ" in audioLangs -> "CZ dabing"
         item.lang == "CZ" -> "CZ dabing"
         item.lang == "CZ tit" -> "CZ titulky"
         item.lang == "SK" || "SK" in audioLangs -> "SK"
-        "EN" in audioLangs || item.lang == "EN" -> "EN"
+        "EN" in audioLangs || NameParser.saysEn(item.f.name) -> "EN"
+        cz != null && audioLangs.isEmpty() && " $cz " in " ${normTitle(item.f.name)} " -> "Nejspíš CZ"
+        item.lang == "EN" -> "EN"
         else -> "Ostatní"
     }
     val quality: String = info?.let { fi ->
@@ -238,8 +250,8 @@ data class VersionsRequest(
 
 fun versionGroupColor(group: String): Color = GROUP_COLORS[group] ?: Color(0xFF757575)
 
-private val versionOrder = compareBy<Version>(
-    { LANG_GROUPS.indexOf(it.group) },
+private fun versionOrder(kids: Boolean) = compareBy<Version>(
+    { groupRank(it.group, kids) },
     { it.item.episode?.first ?: 0 },
     { it.item.episode?.second ?: 0 },
     { if (Cast.connected && !Cast.onTvApp && it.tvAudio == false) 1 else 0 },
@@ -261,10 +273,23 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
     var done by remember { mutableIntStateOf(0) }
     var busyIdent by remember { mutableStateOf<String?>(null) }
     var castMedia by remember { mutableStateOf<CastMedia?>(null) }
+    val kids = Profile.kids(ctx)
+    val order = remember(kids) { versionOrder(kids) }
+    val cz = remember(req) { czechTitle(req.titles.ifEmpty { listOf(req.query ?: req.title) } + listOfNotNull(req.query)) }
+    // Díl ze seznamu série, u kterého není žádná česká verze: dohledat ho ještě cíleně, i pod druhým názvem.
+    var deeper by remember(req) { mutableStateOf(req.items != null && req.episode != null && req.titles.isNotEmpty() && req.items.none { it.lang == "CZ" }) }
 
     // 1) Když přicházíme ze žebříčku, nejdřív vyhledat soubory na Webshare.
     LaunchedEffect(req) {
-        if (items == null && req.episode != null) {
+        if (deeper) {
+            try {
+                val more = SeriesFinder.episodeFiles(vm, req.titles, req.episode!!.first, req.episode.second)
+                items = (items.orEmpty() + more).distinctBy { it.f.ident }
+            } catch (e: WebshareException) {
+                // zůstane, co už je v seznamu
+            }
+            deeper = false
+        } else if (items == null && req.episode != null) {
             try {
                 val found = SeriesFinder.episodeFiles(vm, listOf(req.query ?: req.title) + req.titles, req.episode.first, req.episode.second)
                 items = withLast(found, req.last)
@@ -308,7 +333,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
     LaunchedEffect(list) {
         if (list.isNullOrEmpty()) return@LaunchedEffect
         // Nejdřív nadějné verze podle názvu; při rovnou spuštěném přehrávání stačí ověřit dvanáct nejlepších.
-        val pick = list.map { Version(it, vm.infoCache[it.f.ident]) }.sortedWith(versionOrder).take(check).map { it.item }
+        val pick = list.map { Version(it, vm.infoCache[it.f.ident], cz) }.sortedWith(order).take(check).map { it.item }
         val todo = pick.filter { vm.infoCache[it.f.ident] == null }
         done = pick.size - todo.size
         val sem = Semaphore(8)
@@ -343,6 +368,8 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
                     if (req.autoPlay != null) Rescue.link(vm.api, picked, vm.showAdult) else picked to vm.api.fileLink(picked.f.ident, "video_stream")
                 }
                 val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
+                // Jiná verze se může jmenovat jinak (česky místo anglicky), v Rozkoukaných má zůstat jen jedna karta.
+                req.last?.let { if (it.key != watchKey(item)) WatchStore.removeKey(ctx, it.key) }
                 if (tv) {
                     val start = if (req.resumeAt > 0) (if (fromTime) req.resumeAt else 0L)
                     else Profile.positions(ctx).getLong(item.f.ident, 0L)
@@ -381,12 +408,14 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 
     // 3) Hlasový příkaz „pusť …“: po zjištění údajů rovnou pustit nejlepší verzi.
     var autoDone by remember { mutableStateOf(false) }
-    LaunchedEffect(list, done) {
+    LaunchedEffect(list, done, deeper) {
         val l = list ?: return@LaunchedEffect
-        if (req.autoPlay == null || autoDone || l.isEmpty()) return@LaunchedEffect
+        if (req.autoPlay == null || autoDone || deeper || l.isEmpty()) return@LaunchedEffect
         if (done < minOf(l.size, check)) return@LaunchedEffect
         autoDone = true
-        val best = l.map { Version(it, vm.infoCache[it.f.ident]) }.sortedWith(versionOrder).first()
+        val best = l.map { Version(it, vm.infoCache[it.f.ident], cz) }.sortedWith(order).first()
+        // Dětem se samo pouští jen česky nebo slovensky; jinak zůstane stránka, kde je vidět, co je k dispozici.
+        if (kids && best.group !in setOf("CZ dabing", "Nejspíš CZ", "SK")) return@LaunchedEffect
         Toast.makeText(ctx, "Pouštím: ${best.item.title} · ${best.group} · ${best.quality}", Toast.LENGTH_SHORT).show()
         act(best.item, req.autoPlay == "tv")
     }
@@ -395,7 +424,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
     var info by remember(req) { mutableStateOf(req.info) }
     LaunchedEffect(req) { if (info == null && !req.series) info = vm.findMovie(req) }
 
-    val sorted = remember(list, done, vm.infoCache.size) { list?.map { Version(it, vm.infoCache[it.f.ident]) }?.sortedWith(versionOrder) }
+    val sorted = remember(list, done, vm.infoCache.size) { list?.map { Version(it, vm.infoCache[it.f.ident], cz) }?.sortedWith(order) }
     val adult = list.orEmpty().any { it.f.adult || NameParser.looksAdult(it.f.name) }
     val name = req.title.removeSuffix(" (${req.year})")
     androidx.compose.ui.window.Dialog(
@@ -405,7 +434,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
         androidx.compose.material3.Surface(Modifier.fillMaxSize().tvFocusFrame(), color = cs.background) {
             MoviePage(
                 vm, name, info, req.series, if (req.series || adult) null else info?.title ?: req.query ?: name,
-                sorted, error, done, minOf(list?.size ?: 0, check), busyIdent,
+                sorted, error, done, minOf(list?.size ?: 0, check) + (if (deeper) 1 else 0), busyIdent,
                 fav = if (req.series || list == null || (list.isEmpty() && info == null) || list.any { it.episode != null }) null else FavTitle(
                     series = false, title = info?.title ?: name, query = req.query ?: name, tmdbId = req.tmdbId ?: info?.id,
                     poster = info?.poster.orEmpty().ifEmpty { list.firstOrNull { it.f.img.isNotEmpty() }?.f?.img.orEmpty() },
@@ -420,7 +449,7 @@ fun VersionsSheet(vm: MainViewModel, req: VersionsRequest, onOpenDetail: (Item) 
 }
 
 @Composable
-fun VersionRow(v: Version, busy: Boolean, last: Boolean = false, onOpen: () -> Unit, onPlay: () -> Unit, onCast: (() -> Unit)?) {
+fun VersionRow(v: Version, busy: Boolean, last: Boolean = false, onOpen: (() -> Unit)?, onPlay: () -> Unit, onCast: (() -> Unit)?) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Row(
@@ -460,7 +489,7 @@ fun VersionRow(v: Version, busy: Boolean, last: Boolean = false, onOpen: () -> U
     if (onCast != null) androidx.compose.material3.IconButton(onClick = onCast) {
         Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_tv), "Pustit na televizi")
     }
-    androidx.compose.material3.IconButton(onClick = onOpen) { Icon(Icons.Filled.MoreVert, "Podrobnosti a stažení") }
+    if (onOpen != null) androidx.compose.material3.IconButton(onClick = onOpen) { Icon(Icons.Filled.MoreVert, "Podrobnosti a stažení") }
     }
 }
 
@@ -604,13 +633,15 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
     }
     val resuming = watch != null && !watch.done
 
+    val names = show?.titles ?: listOf(req.query ?: req.title)
+
     fun goOn() {
         val t = target ?: return
         if (resuming) vm.askResume(watch!!, Cast.connected)
         else onPickEpisode(
             VersionsRequest(
                 "${req.title} S%02dE%02d".format(current ?: 0, t.first), t.second, null, true,
-                autoPlay = if (Cast.connected) "tv" else "phone",
+                autoPlay = if (Cast.connected) "tv" else "phone", titles = names, episode = current?.takeIf { it > 0 }?.let { it to t.first },
             )
         )
     }
@@ -645,7 +676,7 @@ fun SeriesSheet(vm: MainViewModel, req: SeriesRequest, onPickEpisode: (VersionsR
                 watch = watch, onClose = onClose, vm = vm, info = req.info,
                 onRetry = if (show?.partial == true && !searching) ({ SeriesFinder.forget(show!!.id); again++ }) else null,
                 onPack = { onPickEpisode(VersionsRequest("${req.title} – $current. série", it, null, true)) },
-                onEpisode = { ep, files -> onPickEpisode(VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true)) },
+                onEpisode = { ep, files -> onPickEpisode(VersionsRequest("${req.title} S%02dE%02d".format(current ?: 0, ep), files, null, true, titles = names, episode = current?.takeIf { it > 0 }?.let { it to ep })) },
             )
         }
     }
