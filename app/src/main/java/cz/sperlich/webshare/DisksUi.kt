@@ -194,14 +194,14 @@ fun DisksScreen(vm: MainViewModel, onPlace: (Int) -> Unit) {
         }
         when {
             disk == null && list.isEmpty() -> item(key = "zadny") {
-                EmptyState("🖧", "Připoj si vlastní disk", if (tv) "Nejsnazší je přidat disk v telefonu a poslat ho sem: Účet, Televize, Poslat nastavení do televize." else "NAS nebo počítač v domácí síti přes SFTP. Filmy z něj pustíš rovnou, bez stahování.")
+                EmptyState("🗄️", "Připoj si vlastní disk", if (tv) "Nejsnazší je přidat disk v telefonu a poslat ho sem: Účet, Televize, Poslat nastavení do televize." else "NAS nebo počítač v domácí síti přes SFTP. Filmy z něj pustíš rovnou, bez stahování.")
             }
             disk == null -> items(list, key = { it.id }) { d ->
                 var open by remember { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(onClick = { b.open(ctx, d) }, shape = RoundedCornerShape(12.dp), color = cs.surfaceContainerLow, modifier = Modifier.weight(1f)) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("🖧", fontSize = 24.sp)
+                            Text("🗄️", fontSize = 24.sp)
                             Column(Modifier.padding(start = 14.dp)) {
                                 Text(d.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text("${d.user}@${d.host}" + (if (d.port != 22) ":${d.port}" else "") + if (d.dir.isNotBlank()) " · ${d.dir}" else "", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
