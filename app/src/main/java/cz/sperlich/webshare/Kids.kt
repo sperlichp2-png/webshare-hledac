@@ -3,6 +3,7 @@ package cz.sperlich.webshare
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -110,7 +111,7 @@ private fun KidTile(t: FavTitle, wide: Boolean, modifier: Modifier = Modifier, o
         FavTitles.toggle(ctx, t)
         Toast.makeText(ctx, if (on) "Odebráno z oblíbených" else "❤️ Přidáno do oblíbených", Toast.LENGTH_SHORT).show()
     }
-    Box {
+    Box(Modifier.wrapContentWidth(Alignment.Start)) {
         PosterTile(
             t.poster, t.title, "🧸", false, wide, big = true,
             modifier = modifier.onPreviewKeyEvent { e ->
