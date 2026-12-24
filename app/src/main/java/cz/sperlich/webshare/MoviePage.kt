@@ -147,6 +147,8 @@ fun MoviePage(
     val kids = Profile.kids(ctx)
     val wide = conf.screenWidthDp >= 840 && conf.screenHeightDp >= 440
     val best = ready?.firstOrNull()
+    // U dětí tlačítko počká, než je jasné, jestli některá verze není česky.
+    val waiting = kids && best != null && best.group != "CZ dabing" && checked < total
     val first = remember { FocusRequester() }
     FocusFirst(first, Unit)
 
@@ -154,16 +156,18 @@ fun MoviePage(
         if (ready == null || best != null) AmberButton(
             when {
                 best == null -> "Hledám na Webshare…"
+                waiting -> "Hledám češtinu…"
                 resumeAt > 0 && fromTime -> "Pokračovat od ${hms(resumeAt / 1000)}"
                 Cast.connected -> "Pustit na televizi"
                 else -> "Pustit"
             },
-            best == null || busyIdent == best.item.f.ident, Modifier.fillMaxWidth().focusRequester(first),
-        ) { best?.let { onPlay(it.item, Cast.connected) } }
+            best == null || waiting || busyIdent == best.item.f.ident, Modifier.fillMaxWidth().focusRequester(first),
+        ) { if (!waiting) best?.let { onPlay(it.item, Cast.connected) } }
         if (best != null) Text(
             listOf("Nejlepší verze: ${best.group}", best.quality, humanSize(best.item.f.size)).filter { it.isNotEmpty() }.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
+        if (ready != null && checked >= total) czechNote(ready.map { it.group })?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.primary) }
         if (resumeAt > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SeasonButton("Od ${hms(resumeAt / 1000)}", "", fromTime, Modifier.weight(1f)) { onFromTime(true) }
             SeasonButton("Od začátku", "", !fromTime, Modifier.weight(1f)) { onFromTime(false) }
@@ -185,7 +189,6 @@ fun MoviePage(
                     if (!kids && !series) (fav ?: info?.asFav())?.takeIf { !it.adult }?.let { WatchForButton(it) }
                 }
             }
-            kids -> Unit // děti si verzi nevybírají, pustí se ta nejlepší
             else -> {
                 item(key = "nadpis") {
                     Column {
@@ -200,7 +203,7 @@ fun MoviePage(
                     item(key = "h_$group") { VersionGroupTitle(group, list.size) }
                     list.forEach { v ->
                         item(key = v.item.f.ident) {
-                            VersionRow(v, busyIdent == v.item.f.ident, v.item.f.ident == lastIdent, onOpen = { onDetail(v.item) }, onPlay = { onPlay(v.item, Cast.connected) }, onCast = if (tv) null else ({ onPlay(v.item, true) }))
+                            VersionRow(v, busyIdent == v.item.f.ident, v.item.f.ident == lastIdent, onOpen = if (kids) null else ({ onDetail(v.item) }), onPlay = { onPlay(v.item, Cast.connected) }, onCast = if (tv) null else ({ onPlay(v.item, true) }))
                         }
                     }
                 }
@@ -257,6 +260,16 @@ fun MoviePage(
         }
         PaddedList(this, rows)
     }
+}
+
+/** Odpověď na otázku „je to česky?“, když u žádné verze není český dabing. */
+fun czechNote(groups: List<String>): String? = when {
+    groups.isEmpty() || "CZ dabing" in groups -> null
+    "Nejspíš CZ" in groups -> "Jazyk u souborů uvedený není, podle českého názvu to ale nejspíš česky je."
+    "Ostatní" in groups -> "U žádné verze není čeština uvedená. Zkus ty ve skupině Ostatní."
+    else -> "Český dabing jsem nenašel, je to jen " + listOfNotNull(
+        "s českými titulky".takeIf { "CZ titulky" in groups }, "slovensky".takeIf { "SK" in groups }, "anglicky".takeIf { "EN" in groups },
+    ).let { if (it.size < 2) it.joinToString("") else it.dropLast(1).joinToString(", ") + " a " + it.last() } + "."
 }
 
 /** Seznam verzí s okraji (telefon). */

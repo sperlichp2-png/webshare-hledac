@@ -182,6 +182,9 @@ object WatchStore {
     fun clear(ctx: Context) = save(ctx, emptyList())
 }
 
+/** Klíč karty v Rozkoukaných, pod kterým se soubor uloží. */
+fun watchKey(i: Item) = Watch(i.f.ident, i.f.name, i.title, "", i.f.type, i.f.size, 0L, 0L, 0L).key
+
 /** true = díl nebo film je dokoukaný (ne jen sotva puštěný). */
 fun watchFinished(pos: Long, dur: Long) = dur > 0 && pos > dur / 2 && !watchUnfinished(pos, dur)
 
@@ -193,7 +196,7 @@ suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): 
     var w = w0
     try {
         if (w.done) {
-            val next = withContext(Dispatchers.IO) { if (Disks.isDisk(w0.ident)) Disks.next(ctx.applicationContext, w0.ident) else NextEpisode.find(vm.api, w0.name, vm.showAdult) }
+            val next = withContext(Dispatchers.IO) { if (Disks.isDisk(w0.ident)) Disks.next(ctx.applicationContext, w0.ident) else NextEpisode.find(vm.api, w0.name, vm.showAdult, if (Profile.kids(ctx)) vm.tmdbKey else null) }
             if (next == null) {
                 Toast.makeText(ctx, if (Disks.isDisk(w0.ident)) "Další díl ve složce není, nebo disk neodpovídá." else "Další díl jsem na Webshare nenašel.", Toast.LENGTH_LONG).show()
                 return null
@@ -201,6 +204,7 @@ suspend fun playWatch(ctx: Context, vm: MainViewModel, w0: Watch, tv: Boolean): 
             val ep = next.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
             val pos = Profile.positions(ctx).getLong(next.f.ident, 0L)
             w = Watch(next.f.ident, next.f.name, next.title + ep, next.f.img, next.f.type, next.f.size, pos, 0L, 0L)
+            if (w.key != w0.key) WatchStore.removeKey(ctx, w0.key)
         }
         val wanted = Item.of(w.toWsFile())
         val (item, link) = withContext(Dispatchers.IO) { Rescue.link(vm.api, wanted, vm.showAdult) }

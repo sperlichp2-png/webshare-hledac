@@ -60,7 +60,7 @@ fun versionsFor(vm: MainViewModel, w: Watch, next: Boolean): VersionsRequest {
 
 /** Pokračovat od času, od začátku, nebo v jiné kvalitě. */
 @Composable
-fun ResumeDialog(vm: MainViewModel, onVersions: (VersionsRequest) -> Unit) {
+fun ResumeDialog(vm: MainViewModel, onSeries: (SeriesRequest) -> Unit = {}, onVersions: (VersionsRequest) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var castMedia by remember { mutableStateOf<CastMedia?>(null) }
@@ -109,7 +109,15 @@ fun ResumeDialog(vm: MainViewModel, onVersions: (VersionsRequest) -> Unit) {
                         PlainButton("Od začátku", Modifier.fillMaxWidth()) { go("start") }
                     }
                 }
-                if (!Disks.isDisk(w.ident)) PlainButton(if (next) "Vybrat kvalitu dalšího dílu" else "Vybrat jinou kvalitu", Modifier.fillMaxWidth()) {
+                if (!Disks.isDisk(w.ident) && w.episode != null) PlainButton("Vybrat jiný díl", Modifier.fillMaxWidth()) {
+                    if (busy.isEmpty()) {
+                        val art = vm.art[w.key]
+                        val name = art?.title.orEmpty().ifEmpty { w.showTitle }
+                        vm.resume = null
+                        onSeries(SeriesRequest(name, null, name, art?.tmdbId))
+                    }
+                }
+                if (!Disks.isDisk(w.ident)) PlainButton(if (next) "Jazyk a kvalita dalšího dílu" else "Jiný jazyk nebo kvalita", Modifier.fillMaxWidth()) {
                     if (busy.isEmpty()) {
                         vm.resume = null
                         onVersions(versionsFor(vm, w, next))

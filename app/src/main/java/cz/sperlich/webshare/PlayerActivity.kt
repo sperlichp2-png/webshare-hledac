@@ -811,6 +811,7 @@ class PlayerActivity : ComponentActivity() {
                 ui.post { hookSubtitleButton() }
                 // Upozornit, když vybraná zvuková stopa nejde v telefonu přehrát (typicky DTS).
                 val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                czechByLabel(groups)
                 if (groups.isNotEmpty() && groups.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
                     flash("Zvuk tohoto videa telefon neumí přehrát. Zkus „Jiný přehrávač“ (VLC).")
                 }
@@ -976,13 +977,16 @@ class PlayerActivity : ComponentActivity() {
     /** Další díl vyhledaný předem (jméno přehrávaného souboru → výsledek), aby na konci dílu nebylo čekání. */
     private var ahead: Pair<String, kotlinx.coroutines.Deferred<Item?>>? = null
 
+    /** V dětském profilu se další díl hledá hlavně česky, i pod českým názvem seriálu. */
+    private val kidsKey get() = if (Profile.kids(own)) Storage(this).tmdbKey else null
+
     private suspend fun findNext(api: WebshareApi, name: String, adult: Boolean): Item? {
         ahead?.takeIf { it.first == name }?.let { (_, d) ->
             ahead = null
             d.await()?.let { return it }
         }
         val from = ident
-        return withContext(Dispatchers.IO) { if (Disks.isDisk(from)) Disks.next(applicationContext, from) else NextEpisode.find(api, name, adult) }
+        return withContext(Dispatchers.IO) { if (Disks.isDisk(from)) Disks.next(applicationContext, from) else NextEpisode.find(api, name, adult, kidsKey) }
     }
 
     /** Dvě minuty před koncem dílu. */
@@ -995,7 +999,7 @@ class PlayerActivity : ComponentActivity() {
         if (p.duration <= 0 || p.duration - p.currentPosition > 120_000) return
         val store = Storage(this)
         val api = WebshareApi(store.token, store.deviceUuid)
-        ahead = name to lifecycleScope.async(Dispatchers.IO) { try { if (disk) Disks.next(applicationContext, from) else NextEpisode.find(api, name, store.showAdult) } catch (e: WebshareException) { null } }
+        ahead = name to lifecycleScope.async(Dispatchers.IO) { try { if (disk) Disks.next(applicationContext, from) else NextEpisode.find(api, name, store.showAdult, kidsKey) } catch (e: WebshareException) { null } }
     }
 
     /** Tlačítko „Další díl“: přejde hned, bez čekání na konec. */
@@ -1100,7 +1104,9 @@ class PlayerActivity : ComponentActivity() {
                 val ep = item.episode?.let { " S%02dE%02d".format(it.first, it.second) } ?: ""
                 extraSubs.clear()
                 failed.clear()
+                val before = watchKey(nowPlaying())
                 switchTo(item, link, item.title + ep, positions.getLong(item.f.ident, 0L))
+                if (before != watchKey(item)) WatchStore.removeKey(own, before)
                 diskSubtitles()
                 flash(title)
             } catch (e: WebshareException) {
@@ -1280,6 +1286,20 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    private var labelChecked = ""
+
+    /** Česká stopa bez vyplněného jazyka, jen s popiskem („CZ dabing“): přepnout na ni. Jednou na soubor, ruční volba zůstane. */
+    private fun czechByLabel(groups: List<Tracks.Group>) {
+        if (groups.isEmpty() || labelChecked == ident) return
+        labelChecked = ident
+        val now = groups.firstOrNull { it.isSelected }?.getTrackFormat(0)?.language.orEmpty()
+        if (now.startsWith("cs") || now.startsWith("sk")) return
+        val g = groups.firstOrNull { g -> !g.isSelected && g.isTrackSupported(0) && NameParser.saysCz(g.getTrackFormat(0).label.orEmpty()) } ?: return
+        ui.post {
+            player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build() }
+        }
+    }
 
     private fun audioDialog() {
         val tracks = tracksOf(C.TRACK_TYPE_AUDIO)
