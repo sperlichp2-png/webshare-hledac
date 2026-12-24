@@ -123,7 +123,7 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
     }
     val ask = rememberNotifyAsk()
     val doneCount = Uploads.list(ctx).count { it.state == Upload.State.DONE }
-    LaunchedEffect(doneCount) { if (doneCount > 0 && vm.myListing != null) vm.loadMy() }
+    LaunchedEffect(doneCount) { if (doneCount > 0 && vm.myListing != null) { vm.loadMy(); vm.refreshUser() } }
     val stop = { selecting = false; selected = emptySet() }
     LaunchedEffect(Unit) { if (vm.myListing == null) vm.startMy() }
     LaunchedEffect(vm.myPath, vm.myPrivate) { stop(); find = "" }
@@ -143,6 +143,9 @@ fun MyFilesScreen(vm: MainViewModel, onOpen: (Item) -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Moje soubory", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     TreeSwitch(vm.myPrivate) { vm.openMyTree(it) }
+                    vm.user?.takeIf { vm.myPrivate && it.privateSpace > 0 }?.let {
+                        Text("Volné místo: ${humanSize((it.privateSpace - it.privateBytes).coerceAtLeast(0))} z ${humanSize(it.privateSpace)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
                     Crumbs(vm.myPrivate, vm.myPath) { vm.openMyFolder(it) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PlainButton("＋ Nová složka") { newFolder = true }
@@ -391,6 +394,9 @@ private fun UploadDialog(vm: MainViewModel, uri: Uri, taken: List<String>, onClo
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Text("Velikost: " + if (size > 0) humanSize(size) else "neznámá", style = MaterialTheme.typography.bodySmall)
                 Text("Nahraje se do: " + placeName(vm.myPrivate, vm.myPath), style = MaterialTheme.typography.bodySmall)
+                vm.user?.takeIf { vm.myPrivate && it.privateSpace > 0 && size > it.privateSpace - it.privateBytes }?.let {
+                    Text("Nevejde se: v soukromém úložišti je volných ${humanSize((it.privateSpace - it.privateBytes).coerceAtLeast(0))}.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 Text(if (vm.myPrivate) "Uvidíš ho jen ty." else "Najde ho kdokoli ve vyhledávání Webshare.", style = MaterialTheme.typography.bodySmall)
             }
         },

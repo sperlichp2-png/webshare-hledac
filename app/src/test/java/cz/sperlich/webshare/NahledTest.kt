@@ -294,38 +294,43 @@ class NahledTest {
     }
 
     // ---------- nahrávání ----------
-    /** Napodobený server: skládá soubor podle offsetu; umí spadnout nebo neposlat odpověď. */
-    private class FakeUpload(val total: Int, val failOn: Set<Int> = emptySet(), val answer: String = "{\"jsonrpc\":\"2.0\",\"result\":null,\"ident\":\"abc123\"}") : okhttp3.mockwebserver.Dispatcher() {
-        val data = ByteArray(total)
-        val offsets = java.util.Collections.synchronizedList(ArrayList<Long>())
+    /** Napodobený server podle API Webshare: nový soubor bez identu, navázat jde jen s identem z první části. */
+    private class FakeUpload(val failOn: Set<Int> = emptySet(), val mode: String = "") : okhttp3.mockwebserver.Dispatcher() {
+        val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        val seen = java.util.Collections.synchronizedList(ArrayList<String>())
         var fields = mapOf<String, String>()
+        private fun ok(s: String) = okhttp3.mockwebserver.MockResponse().setBody(s)
         override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
-            val b = request.getHeader("Content-Type")!!.substringAfter("boundary=")
-            val r = okhttp3.MultipartReader(request.body, b)
-            val f = HashMap<String, String>()
+            val r = okhttp3.MultipartReader(request.body, request.getHeader("Content-Type")!!.substringAfter("boundary="))
+            val f = LinkedHashMap<String, String>()
             var part = ByteArray(0)
             while (true) {
                 val p = r.nextPart() ?: break
                 val n = Regex("name=\"([^\"]+)\"").find(p.headers["Content-Disposition"]!!)!!.groupValues[1]
                 if (n == "file") part = p.body.readByteArray() else f[n] = p.body.readUtf8()
             }
-            val off = f["offset"]!!.toLong()
-            offsets.add(off)
-            if (offsets.size in failOn) return okhttp3.mockwebserver.MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
-            part.copyInto(data, off.toInt())
             fields = f
-            return okhttp3.mockwebserver.MockResponse().setBody(if (off + part.size >= total) answer else "{\"jsonrpc\":\"2.0\",\"result\":null}")
+            seen.add("${f["offset"]}/${f["ident"]}/${part.size}")
+            if (mode == "plno") return ok("{\"error\":{\"code\":103,\"message\":\"Nedostatek místa\"}}")
+            val lost = seen.size in failOn
+            if (lost && mode != "ztracena-odpoved") return okhttp3.mockwebserver.MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+            val off = f["offset"]?.toInt() ?: 0
+            if (mode == "bez-casti" && part.size < f["total"]!!.toInt()) return ok("{\"result\":null}")
+            val id = f["ident"] ?: "f${files.size + 1}"
+            files[id] = if (mode == "prepisuje") part else (files[id] ?: ByteArray(0)).copyOf(off) + part
+            if (lost) return okhttp3.mockwebserver.MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+            return ok("{\"jsonrpc\":\"2.0\",\"result\":null,\"ident\":\"$id\"}")
         }
     }
 
-    private fun upload(fake: FakeUpload, file: ByteArray, from: Long = 0, progress: MutableList<Long> = ArrayList()): Result<String> {
+    private fun upload(fake: FakeUpload, file: ByteArray, from: Long = 0, ident: String = "", whole: Boolean = false, log: MutableList<String> = ArrayList(), done: MutableList<Long> = ArrayList()): Result<String> {
         val s = okhttp3.mockwebserver.MockWebServer().apply { dispatcher = fake; start() }
         try {
-            val u = Upload("1", "x", "Zlatovláska (1973) č+.mkv", "/zlatovláska", true, file.size.toLong(), from)
+            val u = Upload("1", "x", "Zlatovláska (1973) č+.mkv", "/zlatovláska", true, file.size.toLong(), from, ident = ident, whole = whole)
             return runCatching {
                 kotlinx.coroutines.runBlocking {
-                    Uploader(s.url("/api/upload/index.php").toString(), "TOKEN", 1000, { 1 })
-                        .send(u, { at -> file.inputStream().apply { skip(at) } }, { }, { progress.add(it) })
+                    Uploader(s.url("/api/upload/index.php").toString(), "TOKEN", 1000, { fake.files[it]?.size?.toLong() }, { log.add(it) }, { 1 })
+                        .send(u, { at -> file.inputStream().apply { skip(at) } }, { }, { n, _ -> done.add(n) })
                 }
             }
         } finally { s.shutdown() }
@@ -333,28 +338,48 @@ class NahledTest {
 
     @Test fun nahravaniPoCastech() {
         val file = ByteArray(3500) { (it % 251).toByte() }
-        // Výpadek uprostřed (2. požadavek): zopakuje se jen ta část, soubor je celý a nic se neposílá podruhé.
-        val f = FakeUpload(3500, setOf(2))
+        // Každá další část nese ident z první; po výpadku se opakuje jen ta jedna.
+        val f = FakeUpload(setOf(2))
         val done = ArrayList<Long>()
-        assertEquals("abc123", upload(f, file, progress = done).getOrThrow())
-        assertTrue(file.contentEquals(f.data))
-        assertEquals(listOf(0L, 1000L, 1000L, 2000L, 3000L), f.offsets.toList())
+        assertEquals("f1", upload(f, file, done = done).getOrThrow())
+        assertTrue(file.contentEquals(f.files["f1"]!!))
+        assertEquals(listOf("0/null/1000", "1000/f1/1000", "1000/f1/1000", "2000/f1/1000", "3000/f1/500"), f.seen.toList())
         assertEquals(listOf(1000L, 2000L, 3000L, 3500L), done)
         assertEquals("3500", f.fields["total"])
         assertEquals("1", f.fields["private"])
         assertEquals("/zlatovláska/", java.net.URLDecoder.decode(f.fields["folder"], "UTF-8"))
         assertEquals("Zlatovláska (1973) č+.mkv", java.net.URLDecoder.decode(f.fields["name"], "UTF-8"))
-        // Po ukončení appky se naváže na potvrzenou část.
-        val g = FakeUpload(3500)
-        upload(g, file, from = 2000).getOrThrow()
-        assertEquals(listOf(2000L, 3000L), g.offsets.toList())
-        // Odpověď bez identu nesmí spustit nové nahrávání (dřív se celý soubor poslal potichu znovu).
-        val h = FakeUpload(3500, answer = "{\"result\":null}")
-        assertEquals("", upload(h, file).getOrThrow())
-        assertEquals(4, h.offsets.size)
-        // Odmítnutí serveru se ukáže i s důvodem.
-        val e = upload(FakeUpload(900, answer = "{\"error\":{\"code\":103,\"message\":\"Nedostatek místa\"}}"), file.copyOf(900)).exceptionOrNull()
-        assertEquals("Nedostatek místa", e?.message)
+        // Část dorazila, ztratila se jen odpověď: neposílá se znovu.
+        val z = FakeUpload(setOf(2), "ztracena-odpoved")
+        upload(z, file).getOrThrow()
+        assertEquals(4, z.seen.size)
+        assertTrue(file.contentEquals(z.files["f1"]!!))
+        // Po ukončení appky se naváže; bez identu se musí začít od začátku.
+        val g = FakeUpload().apply { files["f1"] = file.copyOf(2000) }
+        assertEquals("f1", upload(g, file, from = 2000, ident = "f1").getOrThrow())
+        assertTrue(file.contentEquals(g.files["f1"]!!))
+        assertEquals("0/null/1000", FakeUpload().also { upload(it, file, from = 2000).getOrThrow() }.seen[0])
+    }
+
+    @Test fun nahravaniZaloha() {
+        val file = ByteArray(3500) { (it % 251).toByte() }
+        // Server části neumí nebo je přepisuje: pozná se to hned, ne až po celém filmu.
+        val a = FakeUpload(mode = "bez-casti")
+        assertTrue(upload(a, file).exceptionOrNull() is Uploader.NeedWhole)
+        assertEquals(1, a.seen.size)
+        val b = FakeUpload(mode = "prepisuje")
+        val e = upload(b, file).exceptionOrNull() as Uploader.NeedWhole
+        assertEquals(2, b.seen.size)
+        assertEquals(listOf("f1"), e.idents)
+        // Druhý způsob: celý soubor najednou bez pozice.
+        val c = FakeUpload(mode = "bez-casti")
+        assertEquals("f1", upload(c, file, whole = true).getOrThrow())
+        assertEquals(listOf("null/null/3500"), c.seen.toList())
+        assertTrue(file.contentEquals(c.files["f1"]!!))
+        // Důvod odmítnutí se ukáže a v záznamu není přihlašovací klíč.
+        val log = ArrayList<String>()
+        assertEquals("Nedostatek místa", upload(FakeUpload(mode = "plno"), file, log = log).exceptionOrNull()?.message)
+        assertTrue(log.any { "Nedostatek místa" in it } && log.none { "TOKEN" in it })
         assertEquals("37 % · 4 MB/s · zbývá 3 min", uploadLine(370L shl 20, 1000L shl 20, 4L shl 20))
     }
 

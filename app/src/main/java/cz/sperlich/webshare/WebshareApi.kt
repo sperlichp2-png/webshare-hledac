@@ -41,7 +41,7 @@ data class FileInfo(
     val available: Boolean,
 )
 
-data class UserInfo(val username: String, val vip: Boolean, val vipUntil: String, val daysLeft: Int)
+data class UserInfo(val username: String, val vip: Boolean, val vipUntil: String, val daysLeft: Int, val privateBytes: Long = 0, val privateSpace: Long = 0)
 
 data class SearchResult(val total: Int, val files: List<WsFile>)
 
@@ -139,7 +139,7 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
         } catch (e: Exception) {
             vipDays
         }
-        return UserInfo(root.text("username"), vip, until, if (vip) left else 0)
+        return UserInfo(root.text("username"), vip, until, if (vip) left else 0, root.text("private_bytes").toLongOrNull() ?: 0L, root.text("private_space").toLongOrNull() ?: 0L)
     }
 
     // ---------- hledání a přehrávání ----------
@@ -257,6 +257,9 @@ class WebshareApi(@Volatile var token: String, private val deviceUuid: String) {
     fun moveFile(src: String, srcPrivate: Boolean, dest: String, destPrivate: Boolean) {
         call("move_file", mapOf("src" to src, "src_private" to flag(srcPrivate), "dest" to dest.trimEnd('/') + "/", "dest_private" to flag(destPrivate)))
     }
+
+    /** Kolik bajtů rozdělaného nahrávání už server má; null = nepodařilo se zjistit. */
+    fun uploadedBytes(ident: String): Long? = try { call("upload_progress", mapOf("file_ident" to ident)).text("uploaded_bytes").toLongOrNull() } catch (e: WebshareException) { null }
 
     /** Adresa serveru, kam se nahrává (viz Uploader). */
     fun uploadUrl(): String = call("upload_url", emptyMap()).text("url").ifEmpty { throw WebshareException("Webshare nevrátil adresu pro nahrání") }
