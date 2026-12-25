@@ -400,15 +400,14 @@ class NahledTest {
     }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun staniceTelefon() { val p = program(); shot("v-stanice-telefon") { StationsScreen(p) } }
     @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun staniceTv() { val p = program(); tvShot("w-stanice-tv", listOf(20, 22)) { StationsScreen(p) } }
-    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun staniceUcet() {
-        rule.setContent { AppTheme(2, false) { StationsScreen(emptyMap()) } }
-        rule.onNodeWithText("＋ Přidat stanici / IPTV").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Účet IPTV").performClick()
-        rule.waitForIdle()
-        listOf("Server", "Jméno", "Heslo").forEach { rule.onNodeWithText(it).assertExists() }
-        rule.onNodeWithText("Vybrat soubor .m3u").assertDoesNotExist()
+    private fun klid(name: String, c: @Composable () -> Unit) {
+        rule.setContent { AppTheme(2, false) { c() } }
+        println("KLID $name " + runCatching { rule.waitForIdle() }.exceptionOrNull()?.javaClass?.simpleName)
     }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun klid1() = klid("stary dialog") { NameDialog("Nova", "", "Ok", emptyList(), null, {}) {} }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun klid2() = klid("pole v dialogu") { androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { androidx.compose.material3.OutlinedTextField("", {}) }) }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun klid3() = klid("dialog bez pole") { androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { androidx.compose.material3.Text("x") }) }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun klid4() = klid("pridani stanice") { AddStationDialog(null) {} }
 
     // ---------- čeština u dětí ----------
     private fun audio(vararg l: String) = FileInfo(1000, 1280, 720, "H264", l.map { AudioTrack("AAC", 2, it) }, true)

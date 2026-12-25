@@ -194,7 +194,7 @@ private fun StationCard(
 
 /** Přidání jedné stanice nebo výběr ze seznamu M3U; old = úprava vlastní stanice. */
 @Composable
-private fun AddStationDialog(old: Station?, onClose: () -> Unit) {
+internal fun AddStationDialog(old: Station?, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
