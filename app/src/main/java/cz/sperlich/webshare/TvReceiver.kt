@@ -148,6 +148,8 @@ class TvReceiverService : Service() {
         var running = false
 
         fun start(ctx: Context) {
+            // Port televize patří appce, která má data.
+            if (Move.left(ctx) || Move.waiting(ctx)) return
             val i = Intent(ctx, TvReceiverService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
@@ -333,6 +335,8 @@ class TvReceiverService : Service() {
         }
         "/sync" -> {
             val st = Storage(this)
+            // Přihlášení chodí zašifrované; starší telefony ho posílají ještě přímo.
+            j.optJSONObject("login")?.let { b -> JSONObject(Disks.Seal.openText(b)).let { o -> o.keys().forEach { k -> j.put(k, o.get(k)) } } }
             val token = j.optString("wsToken")
             if (token.isNotEmpty()) st.saveLogin(j.optString("wsUser"), token)
             j.optString("tmdbKey").takeIf { it.isNotEmpty() }?.let { st.tmdbKey = it }

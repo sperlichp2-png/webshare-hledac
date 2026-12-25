@@ -253,7 +253,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme(vm.themeMode, vm.dynamicColor) {
                 Surface(Modifier.fillMaxSize().tvFocusFrame(), color = MaterialTheme.colorScheme.background) {
-                    App(vm)
+                    // Stěhování mezi starou a novou appkou (nový podpis).
+                    if (Move.waiting(this@MainActivity)) MoveInScreen() else if (Move.left(this@MainActivity)) MovedScreen() else App(vm)
                 }
             }
         }

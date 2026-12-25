@@ -180,6 +180,12 @@ fun UpdateBanner() {
     val scope = rememberCoroutineScope()
     val ver = Updater.newVersion
     val msg = Updater.message
+    if (Move.oldIsUseless(ctx)) Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Data jsou převzatá, starou appku už nepotřebuješ.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            PlainButton("Odinstalovat starou") { Move.uninstall(ctx, Move.OLD) }
+        }
+    }
     if (ver == null && msg == null) return
     val cs = MaterialTheme.colorScheme
     Surface(color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer, modifier = Modifier.fillMaxWidth()) {

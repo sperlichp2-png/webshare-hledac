@@ -364,22 +364,26 @@ fun SendTextDialog(onDismiss: () -> Unit) {
 /** Pošle přihlášení k Webshare, klíč TMDB a vzhled do televize. */
 suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): String {
     val t = TvLink.target(ctx) ?: return "Televizi s PvS Cinema jsem v síti nenašel. Je zapnutá?"
+    // Spojení s televizí není šifrované, proto jde přihlášení zabalené zvlášť. Starší verze v televizi to neumí.
+    val tv = TvLink.call(t, "/info")?.optString("version").orEmpty()
+    if (tv.isEmpty()) return "Televize neodpověděla."
+    if (Updater.isNewer("1.42.0", tv)) return "Nejdřív aktualizuj PvS Cinema v televizi (Účet → Aktualizace → Aktualizovat i televizi), pak to pošli znovu."
+    val login = org.json.JSONObject().put("wsToken", vm.store.token).put("wsUser", vm.store.username).put("tmdbKey", vm.tmdbKey).put("osKey", vm.store.osKey).put("pin18", vm.store.pinHash)
+    val key = TvLink.call(t, "/disk/key", org.json.JSONObject(), ask = true)
+    val seal = key?.optString("key").orEmpty()
+    if (seal.isEmpty()) return if (key?.optBoolean("pair") == true) "Spáruj telefon s televizí a pošli to znovu." else "Televize neodpověděla."
     val body = org.json.JSONObject()
-        .put("wsToken", vm.store.token)
-        .put("wsUser", vm.store.username)
-        .put("tmdbKey", vm.tmdbKey)
-        .put("osKey", vm.store.osKey)
+        .put("login", Disks.Seal.closeText(seal, login.toString()))
         .put("osLangs", vm.store.osLangs)
         .put("theme", vm.themeMode)
         .put("dynamic", vm.dynamicColor)
-        .put("pin18", vm.store.pinHash)
         .apply {
             val pp = ctx.getSharedPreferences("prehravac", android.content.Context.MODE_PRIVATE)
             put("subSize", pp.getFloat("velikost_titulku", 1.0f).toDouble())
             put("subBg", pp.getBoolean("pozadi_titulku", false))
         }
     val disks = Disks.read(ctx)
-    if (disks.isNotEmpty()) TvLink.call(t, "/disk/key")?.optString("key")?.takeIf { it.isNotEmpty() }?.let { body.put("disk", Disks.Seal.close(it, disks)) }
-    TvLink.call(t, "/disk/key")?.optString("key")?.takeIf { it.isNotEmpty() }?.let { body.put("stations", Disks.Seal.closeText(it, Stations.export(ctx))) }
+    if (disks.isNotEmpty()) body.put("disk", Disks.Seal.close(seal, disks))
+    body.put("stations", Disks.Seal.closeText(seal, Stations.export(ctx)))
     return if (TvLink.post(t, "/sync", body)) "Nastavení posláno do televize ${t.name} ✔" else "Televize neodpověděla."
 }
