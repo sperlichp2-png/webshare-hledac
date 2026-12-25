@@ -70,6 +70,8 @@ data class CastMedia(
     val type: String = "",
     val size: Long = 0L,
     val adult: Boolean = false,
+    /** Živá stanice (Station jako JSON). */
+    val station: String = "",
 )
 
 /**
@@ -109,6 +111,8 @@ object Cast {
     /** Telefon si pamatuje průběh i u videa puštěného do televize (Pokračovat v přehrávání). */
     private fun recordWatch(pos: Long, dur: Long) {
         val m = currentMedia ?: return
+        // Živé vysílání se do rozkoukaných ani historie nepíše.
+        if (m.ident.startsWith(Stations.PREFIX)) return
         val ctx = appCtx ?: return
         if (m.ident.isEmpty() || m.adult || m.isAudio) return
         val now = System.currentTimeMillis()
@@ -180,7 +184,7 @@ object Cast {
             val r = TvLink.call(
                 t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
                     .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
-                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id).put("disk", disk),
+                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id).put("disk", disk).put("station", m.station),
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {
@@ -383,7 +387,7 @@ object Cast {
             if (m.img.isNotEmpty()) addImage(WebImage(Uri.parse(m.img)))
         }
         val info = MediaInfo.Builder(m.url)
-            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+            .setStreamType(if (m.station.isEmpty()) MediaInfo.STREAM_TYPE_BUFFERED else MediaInfo.STREAM_TYPE_LIVE)
             .setContentType(m.mime)
             .setMetadata(meta)
             .build()
@@ -399,7 +403,7 @@ object Cast {
             c.load(req).setResultCallback { result ->
                 buffering = false
                 if (!result.status.isSuccess) {
-                    message = "Televize video nespustila. Zkus jinou verzi souboru (nejlépe MP4 nebo MKV s H.264)."
+                    message = if (m.station.isNotEmpty()) "Chromecast tuhle stanici neumí. V televizi s PvS Cinema půjde." else "Televize video nespustila. Zkus jinou verzi souboru (nejlépe MP4 nebo MKV s H.264)."
                 }
             }
         } catch (e: Exception) {

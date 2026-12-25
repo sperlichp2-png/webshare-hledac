@@ -380,5 +380,6 @@ suspend fun syncSettingsToTv(ctx: android.content.Context, vm: MainViewModel): S
         }
     val disks = Disks.read(ctx)
     if (disks.isNotEmpty()) TvLink.call(t, "/disk/key")?.optString("key")?.takeIf { it.isNotEmpty() }?.let { body.put("disk", Disks.Seal.close(it, disks)) }
+    TvLink.call(t, "/disk/key")?.optString("key")?.takeIf { it.isNotEmpty() }?.let { body.put("stations", Disks.Seal.closeText(it, Stations.export(ctx))) }
     return if (TvLink.post(t, "/sync", body)) "Nastavení posláno do televize ${t.name} ✔" else "Televize neodpověděla."
 }

@@ -307,11 +307,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Tab(val id: Int, val label: String, val icon: ImageVector)
+/** icon null = obrazovka televize. */
+private data class Tab(val id: Int, val label: String, val icon: ImageVector?)
+
+@Composable
+private fun TabIcon(t: Tab) = if (t.icon != null) Icon(t.icon, null) else Icon(painterResource(R.drawable.ic_tv), null, Modifier.size(24.dp))
 
 private val TABS = listOf(
     Tab(TAB_HOME, "Domů", Icons.Filled.Home),
     Tab(TAB_SEARCH, "Hledat", Icons.Filled.Search),
+    Tab(TAB_TV, "TV", null),
     Tab(TAB_CHARTS, "Žebříčky", Icons.Filled.Star),
     Tab(TAB_MOJE, "Moje", Icons.Filled.Favorite),
     Tab(TAB_FILES, "Soubory", Icons.Filled.List),
@@ -335,12 +340,19 @@ fun App(vm: MainViewModel) {
     var seriesReq by vm::seriesReq
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ctx = LocalContext.current
+    var castNow by remember { mutableStateOf<CastMedia?>(null) }
+    val voiceScope = rememberCoroutineScope()
     fun handleVoice(text: String) {
         if (Profile.kids(ctx)) return vm.kidsSay(text)
         when (val cmd = Voice.parse(text)) {
             null -> Unit
             is VoiceCmd.Search -> {
-                if (cmd.play) {
+                val station = if (cmd.play) Stations.byName(ctx, cmd.query) else null
+                if (station != null) {
+                    voiceScope.launch {
+                        try { castNow = Stations.play(ctx, station, cmd.tv ?: Cast.connected) } catch (e: StationException) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
+                    }
+                } else if (cmd.play) {
                     val target = when (cmd.tv) {
                         true -> "tv"
                         false -> "phone"
@@ -359,7 +371,6 @@ fun App(vm: MainViewModel) {
         }
     }
     val kids = Profile.kids(ctx)
-    var castNow by remember { mutableStateOf<CastMedia?>(null) }
     LaunchedEffect(vm.playNow) {
         vm.playNow?.let { (w, p) ->
             castNow = playWatch(Profile.fix(ctx, p), vm, w, Cast.connected)
@@ -367,7 +378,6 @@ fun App(vm: MainViewModel) {
         }
     }
     castNow?.let { m -> CastPicker(m) { castNow = null } }
-    val voiceScope = rememberCoroutineScope()
     val isTv = isTvDevice(ctx)
     // 🎤 pro telefon: hledá a ovládá přímo v telefonu (nebo to, co hraje přes Chromecast).
     val phoneVoice = rememberVoiceInput("Řekni název, nebo třeba „pusť Pelíšky na televizi“") { handleVoice(it) }
@@ -436,6 +446,7 @@ fun App(vm: MainViewModel) {
             TAB_MOJE -> Column { MojeSwitch(vm); FavoritesScreen(vm, onTitle = openTitle) { detail = it } }
             TAB_HISTORY -> Column { MojeSwitch(vm); WatchHistoryScreen(vm, onSeries = { seriesReq = it }, onVersions = { versions = it }) }
             TAB_WATCHING -> Column { MojeSwitch(vm); HlidaneScreen(vm, openTitle) }
+            TAB_TV -> StationsScreen()
             TAB_FILES -> FilesTab(vm) { detail = it }
             else -> AccountScreen(vm)
         } }
@@ -460,7 +471,7 @@ fun App(vm: MainViewModel) {
                 (TABS + ACCOUNT_TAB).forEach { t ->
                     NavigationRailItem(
                         selected = t.on(vm.tab), onClick = { vm.tab = t.id },
-                        icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                        icon = { TabIcon(t) }, label = { Text(t.label) },
                     )
                 }
                 NavigationRailItem(selected = false, onClick = { vm.switchProfile(Profile.DETI) }, icon = { Icon(Icons.Filled.Face, null) }, label = { Text("Děti") })
@@ -484,7 +495,7 @@ fun App(vm: MainViewModel) {
                     TABS.forEach { t ->
                         NavigationBarItem(
                             selected = t.on(vm.tab), onClick = { vm.tab = t.id },
-                            icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                            icon = { TabIcon(t) }, label = { Text(t.label) },
                         )
                     }
                 }

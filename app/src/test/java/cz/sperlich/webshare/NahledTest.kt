@@ -293,6 +293,59 @@ class NahledTest {
         rule.onNodeWithText("Na co se podíváme?").assertExists()
     }
 
+    // ---------- televizní stanice ----------
+    @Test fun seznamStanic() {
+        val l = Stations.parse("\uFEFF#EXTM3U x-tvg-url=\"x\"\n#EXTINF:-1 tvg-id=\"a\" tvg-logo=\"http://l/a.png\" group-title=\"Zprávy, sport\",Stanice, první\n#EXTVLCOPT:http-user-agent=Neco/1\nhttp://tv.cz/a.m3u8\n" +
+            "#EXTINF:-1,Druhá\nhttps://tv.cz/b|User-Agent=Prohlížeč%2F2&Referer=https://tv.cz/\n#EXTINF:-1,Třetí\nudp://239.1.1.1:1234\n#EXTINF:-1,Relativní\nc/live.m3u8\n" +
+            "#KODIPROP:inputstream.adaptive.license_type=com.widevine.alpha\n#EXTINF:-1,Zamčená\nhttps://tv.cz/d.mpd\n", "https://seznam.cz/tv/list.m3u")
+        assertEquals(listOf("Stanice, první", "Druhá", "Relativní"), l.map { it.name })
+        assertEquals("Zprávy, sport", l[0].group)
+        assertEquals("http://l/a.png", l[0].logo)
+        assertEquals("Neco/1", l[0].ua)
+        assertEquals("https://tv.cz/b", l[1].url)
+        assertEquals("Prohlížeč/2" to "https://tv.cz/", l[1].ua to l[1].ref)
+        assertEquals("https://seznam.cz/tv/c/live.m3u8", l[2].url)
+        assertEquals(l[0], Station.of(l[0].json().toString()))
+        assertTrue(Station.of("") == null && Station.of(null as String?) == null)
+    }
+
+    @Test fun stanicePravidla() {
+        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+        val a = Station(Stations.idOf("http://x/1"), "Moje", "http://x/1", own = true)
+        Stations.add(app, listOf(a)); Stations.add(app, listOf(a))
+        assertEquals(Stations.BUILT_IN.size + 1, Stations.list(app).size)
+        Stations.toggleFavorite(app, a)
+        assertEquals("Moje", Stations.list(app).first().name)
+        val b = Station(Stations.idOf("http://x/2"), "Moje 2", "http://x/2")
+        Stations.replace(app, a, b)
+        assertEquals("Moje 2", Stations.list(app).first().name)
+        Stations.remove(app, Stations.BUILT_IN[0])
+        assertTrue(Stations.list(app).none { it.id == "ct1" })
+        assertEquals("ČT24", Stations.byName(app, "ČT 24")?.name)
+        assertEquals("Óčko", Stations.byName(app, "očko")?.name)
+        assertEquals(null, Stations.byName(app, "Matrix"))
+        // Přenos do televize: její vlastní stanice zůstanou.
+        val box = Disks.Seal.closeText(Disks.Seal.key(), Stations.export(app))
+        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+        Stations.add(app, listOf(a))
+        Stations.import(app, Disks.Seal.openText(box))
+        assertEquals(setOf("Moje", "Moje 2"), Stations.own(app).map { it.name }.toSet())
+        assertTrue(Stations.list(app).none { it.id == "ct1" })
+        Stations.showHidden(app)
+        assertTrue(Stations.list(app).any { it.id == "ct1" })
+        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+    }
+
+    private fun program(): Map<String, OnAir> {
+        val now = System.currentTimeMillis()
+        val m = Stations.parseOnAir("""{"data":{"liveBroadcastFind":[{"id":"CH_1","current":{"title":"Vánoční pohádka","previewImage":null,"startsAt":"2026-12-25T07:07:00.000Z","endsAt":"2026-12-25T08:36:53.000Z"},"next":{"title":"Zprávy"}},{"id":"CH_6","current":null,"next":null}]}}""")
+        assertEquals(1, m.size)
+        assertEquals("Vánoční pohádka" to 5_393_000L, m.getValue("ct:CH_1").let { it.title to it.end - it.start })
+        return mapOf("ct:CH_1" to m.getValue("ct:CH_1").copy(start = now - 1_800_000, end = now + 3_600_000), "ct:CH_24" to OnAir("Studio s velmi dlouhým názvem pořadu, který se nevejde", "", now - 60_000, now + 600_000, "Počasí"))
+    }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun staniceTelefon() { val p = program(); shot("v-stanice-telefon") { StationsScreen(p) } }
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun staniceTv() { val p = program(); tvShot("w-stanice-tv", listOf(20, 22)) { StationsScreen(p) } }
+
     // ---------- čeština u dětí ----------
     private fun audio(vararg l: String) = FileInfo(1000, 1280, 720, "H264", l.map { AudioTrack("AAC", 2, it) }, true)
 

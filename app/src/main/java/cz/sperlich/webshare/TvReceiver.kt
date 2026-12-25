@@ -299,6 +299,7 @@ class TvReceiverService : Service() {
                         .putExtra(PlayerActivity.EXTRA_SIZE, j.optLong("size"))
                         .putExtra(PlayerActivity.EXTRA_ADULT, j.optBoolean("adult"))
                         .putExtra(PlayerActivity.EXTRA_TV, true)
+                        .putExtra(PlayerActivity.EXTRA_STATION, j.optString("station"))
                         .apply { if (j.has("profile")) putExtra(PlayerActivity.EXTRA_PROFILE, j.optString("profile")) }
                 )
             }
@@ -337,6 +338,7 @@ class TvReceiverService : Service() {
             j.optString("osKey").takeIf { it.isNotEmpty() }?.let { st.osKey = it }
             j.optString("osLangs").takeIf { it.isNotEmpty() }?.let { st.osLangs = it }
             j.optJSONObject("disk")?.let { d -> Disks.Seal.open(d).forEach { Disks.save(this, it) } }
+            j.optJSONObject("stations")?.let { Stations.import(this, Disks.Seal.openText(it)) }
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
             j.optString("pin18").takeIf { it.isNotEmpty() }?.let { st.pinHash = it }
