@@ -332,6 +332,8 @@ class PlayerActivity : ComponentActivity() {
             setShowNextButton(false)
             setShowPreviousButton(false)
             controllerShowTimeoutMs = 4000
+            // Při přepínání stanic by se ovládání samo ukazovalo a spolklo další stisk šipky.
+            controllerAutoShow = station == null
             setControllerAnimationEnabled(false)
             resizeMode = if (prefs.getBoolean("vyplnit", false)) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -798,6 +800,8 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguages("cs", "sk")
             .setPreferredTextLanguages("cs", "sk")
+            // Živé stanice posílají titulky pro neslyšící; zapnou se jen tlačítkem Titulky.
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, station != null)
             .build()
         p.setMediaItem(buildMediaItem())
 
@@ -934,7 +938,8 @@ class PlayerActivity : ComponentActivity() {
         flash(s.name)
         player?.let { p ->
             p.stop()
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            // Zapnuté nebo vypnuté titulky platí i pro další stanici.
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverrides().build()
         }
         ui.removeCallbacks(openTuned)
         ui.postDelayed(openTuned, 350)

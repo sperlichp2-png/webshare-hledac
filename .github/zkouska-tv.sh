@@ -32,12 +32,12 @@ key=lambda k:subprocess.run(['adb','shell','input','keyevent',str(k)])
 ct=json.loads(urllib.request.urlopen('https://api.ceskatelevize.cz/video/v1/playlist-live/v1/stream-data/channel/CH_24?canPlayDrm=false&streamType=hls&quality=web&maxQualityCount=5').read())['streamUrls']['main']
 play('ct24','ČT24','ct:CH_24',ct); shot('1-ct24')
 key(19); time.sleep(9); st('sipka nahoru'); shot('2-dalsi')
-key(20); key(20); time.sleep(9); st('dvakrat dolu')
+key(20); key(20); time.sleep(9); st('dvakrat dolu, ma byt CT2'); [key(19) for _ in range(5)]; time.sleep(9); st('petkrat nahoru, ma byt CT art... TV Polar')
 # Mrtvy odkaz: appka si ma vyzadat novy sama.
 play('ct1','ČT1','ct:CH_1','https://example.com/neni.m3u8'); shot('3-novy-odkaz')
 play('mnau','Mňau TV','https://5ca49f2417d90.streamlock.net/mnau/livestream/playlist.m3u8','https://5ca49f2417d90.streamlock.net/mnau/livestream/playlist.m3u8')
 key(23); time.sleep(2); shot('4-ovladani')
-play('nic','Nefunkční','https://example.com/neni.m3u8','https://example.com/neni.m3u8'); time.sleep(5); shot('5-nefunkcni')
+play('nic','Nefunkční','https://example.com/neni.m3u8','https://example.com/neni.m3u8'); time.sleep(14); shot('5-nefunkcni')
 X
 python3 /tmp/t.py || true
 adb logcat -d | grep -E "FATAL|AndroidRuntime|Playback error|PlaybackException" | head -30 | cut -c1-220 | sed 's/^/LOG /'
