@@ -293,6 +293,55 @@ class NahledTest {
         rule.onNodeWithText("Na co se podíváme?").assertExists()
     }
 
+    // ---------- záloha a stěhování ----------
+    @Test fun zalohaBezHesel() {
+        val st = Storage(app)
+        st.saveLogin("uzivatel1", "tajnytoken"); st.setDiskPass("d1", "tajneheslo"); st.setPin("1234")
+        val kids = Profile.fix(app, Profile.DETI)
+        FavTitles.save(app, listOf(FavTitle(false, "Maják", "Maják", 5), FavTitle(false, "Něco", "x", 6, adult = true)))
+        FavTitles.save(kids, listOf(FavTitle(true, "Krtek", "Krtek", 7)))
+        Profile.positions(app).edit().putLong("film", 123_456_789_012L).commit()
+        app.getSharedPreferences("prehravac", 0).edit().putFloat("velikost_titulku", 1.3f).commit()
+        cleanStations()
+        Stations.add(app, listOf(Station("a", "Volná", "http://x/a.m3u8"), Station("b", "Placená", "http://x/live/jan/heslo/1.m3u8")))
+        val text = Backup.dump(app, secrets = false).toString()
+        listOf("tajnytoken", "tajneheslo", "uzivatel1", "Placená", "Něco", st.pinHash, st.deviceUuid).forEach { assertFalse("v záloze je $it", text.contains(it)) }
+        // Smazat a obnovit.
+        FavTitles.save(app, emptyList()); FavTitles.save(kids, emptyList()); cleanStations()
+        Profile.positions(app).edit().clear().commit(); app.getSharedPreferences("prehravac", 0).edit().clear().commit()
+        Backup.restore(app, text, secrets = false)
+        assertEquals(listOf("Maják"), FavTitles.read(app).map { it.title })
+        assertEquals(listOf("Krtek"), FavTitles.read(kids).map { it.title })
+        assertEquals(123_456_789_012L, Profile.positions(app).getLong("film", 0))
+        assertEquals(1.3f, app.getSharedPreferences("prehravac", 0).getFloat("velikost_titulku", 0f))
+        assertEquals(listOf("Volná"), Stations.own(app).map { it.name })
+        assertEquals("tajnytoken", st.token) // přihlášení na zařízení obnova nesmaže
+        listOf("", "{}", "neco", "{\"app\":\"PvS Cinema\",\"format\":9}").forEach { t -> assertTrue(runCatching { Backup.restore(app, t, false) }.exceptionOrNull() is BackupException) }
+        cleanStations(); st.setDiskPass("d1", null)
+    }
+
+    /** Nová appka převezme všechno, i kód zařízení, na který je schválený přístup. */
+    @Test fun prevzetiVseho() {
+        val st = Storage(app)
+        st.saveLogin("pavel", "token1"); st.setDiskPass("d1", "heslo1")
+        val code = Access.deviceCode(app)
+        val text = Backup.dump(app, secrets = true).toString()
+        st.saveLogin("", ""); st.setDiskPass("d1", null)
+        android.provider.Settings.Secure.putString(app.contentResolver, android.provider.Settings.Secure.ANDROID_ID, "jinezarizeni")
+        assertTrue(Access.deviceCode(app) != code)
+        Backup.restore(app, text, secrets = true)
+        assertEquals(Triple("pavel", "token1", "heslo1"), Triple(st.username, st.token, st.diskPass("d1")))
+        assertEquals(code, Access.deviceCode(app))
+        // Obyčejná záloha kód ani hesla nepřepíše, i kdyby v ní byly.
+        Backup.restore(app, text.replace(code, "0000-0000").replace("token1", "podvrh"), secrets = false)
+        assertEquals(code to "token1", Access.deviceCode(app) to st.token)
+        assertFalse(Move.waiting(app) || Move.left(app) || Move.oldIsUseless(app))
+        app.getSharedPreferences("pristup", 0).edit().clear().commit(); st.setDiskPass("d1", null)
+    }
+
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun zalohaTelefon() = stranka("y-zaloha", Page.ZALOHA)
+    @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun prestehovanoTv() = tvShot("z1-prestehovano-tv", emptyList()) { MovedScreen() }
+
     // ---------- televizní stanice ----------
     @Test fun seznamStanic() {
         val l = Stations.parse("\uFEFF#EXTM3U x-tvg-url=\"x\"\n#EXTINF:-1 tvg-id=\"a\" tvg-logo=\"http://l/a.png\" group-title=\"Zprávy, sport\",Stanice, první\n#EXTVLCOPT:http-user-agent=Neco/1\nhttp://tv.cz/a.m3u8\n" +

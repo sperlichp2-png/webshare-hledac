@@ -159,6 +159,8 @@ object Access {
 
     /** Kód zařízení, např. 7F3A-91C2 (stejný i po přeinstalování appky). */
     fun deviceCode(ctx: Context): String {
+        // Po přechodu na nový podpis by Android dal zařízení jiné číslo; platí dál kód ze staré appky, i s jeho schválením.
+        prefs(ctx).getString("kod", null)?.let { return it }
         val id = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "neznamy"
         val hex = MessageDigest.getInstance("SHA-256").digest("pvs-cinema:$id".toByteArray())
             .joinToString("") { "%02X".format(it) }
@@ -175,6 +177,13 @@ object Access {
     fun ownerHash(username: String): String =
         MessageDigest.getInstance("SHA-256").digest("pvs-owner:${username.trim().lowercase()}".toByteArray())
             .joinToString("") { "%02x".format(it) }
+
+    /** Otisk podpisu nové appky z GitHubu. null = není zveřejněný nebo nejde internet. Blokující. */
+    fun newSigner(): String? = try {
+        http.newCall(Request.Builder().url("$LIST_URL?t=${System.currentTimeMillis() / 60000}").build()).execute().use { r ->
+            if (!r.isSuccessful) null else JSONObject(r.body?.string() ?: "{}").optString("podpis").lowercase().takeIf { it.length == 64 }
+        }
+    } catch (e: Exception) { null }
 
     suspend fun check(ctx: Context) {
         val code = deviceCode(ctx)

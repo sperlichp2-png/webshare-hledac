@@ -12,8 +12,8 @@ android {
         applicationId 'cz.sperlich.webshare'
         minSdk 24
         targetSdk 34
-        versionCode 66
-        versionName '1.41.0'
+        versionCode 67
+        versionName '1.42.0'
     }
 
     // Stálý podpisový klíč – každá nová verze z GitHubu jde nainstalovat přes starou (bez odinstalace).
@@ -23,6 +23,15 @@ android {
             storePassword 'android'
             keyAlias 'webshare'
             keyPassword 'android'
+        }
+        // Nový podpis: klíč není v repozitáři, při sestavení přijde z tajných údajů GitHubu.
+        novy {
+            if (System.getenv('PVS_KLIC')) {
+                storeFile file(System.getenv('PVS_KLIC'))
+                storePassword System.getenv('PVS_HESLO')
+                keyAlias 'pvs'
+                keyPassword System.getenv('PVS_HESLO')
+            }
         }
     }
 
@@ -35,6 +44,13 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.stabilni
+        }
+        // Nová appka s novým podpisem; nainstaluje se vedle staré a převezme si z ní data (Move.kt).
+        nova {
+            initWith release
+            applicationIdSuffix '.cinema'
+            signingConfig signingConfigs.novy
+            matchingFallbacks = ['release']
         }
     }
 
@@ -88,6 +104,8 @@ dependencies {
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // oprava známé chyby GHSA-xxph-c9ww-hj94 v knihovně, kterou táhnou jiné
+    constraints { implementation 'com.google.guava:guava:33.7.2-android' }
     // disky v síti (SFTP), stejná knihovna jako ve Správci souborů
     implementation 'com.github.mwiede:jsch:0.2.20'
 

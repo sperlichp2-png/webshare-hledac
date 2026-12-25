@@ -52,6 +52,10 @@ class Storage(private val ctx: Context) {
     fun diskPass(id: String): String = secure.getString("disk_$id", "") ?: ""
     fun setDiskPass(id: String, pass: String?) { secure.edit().apply { if (pass == null) remove("disk_$id") else putString("disk_$id", pass) }.apply() }
 
+    /** Celé šifrované úložiště, jen pro převzetí novou appkou. */
+    fun pack(): JSONObject = Backup.pack(secure)
+    fun unpack(o: JSONObject) = Backup.unpack(o, secure.edit())
+
     /** Klíč správce k serveru se žádostmi o přístup (jen na zařízení správce). */
     var adminKey: String
         get() = secure.getString("admin_key", "") ?: ""

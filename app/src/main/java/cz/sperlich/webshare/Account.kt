@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -77,6 +78,7 @@ enum class Page(val title: String, val group: String) {
     ZEBRICKY("Žebříčky a plakáty", "Aplikace"),
     PRISTUP("Přístup do aplikace", "Aplikace"),
     AKTUALIZACE("Aktualizace", "Aplikace"),
+    ZALOHA("Záloha", "Aplikace"),
     NAPOVEDA("Nápověda", "Aplikace"),
     UCET("Účet Webshare", ""),
 }
@@ -95,6 +97,7 @@ private fun Page.painter() = when (this) {
             Page.ZEBRICKY -> Icons.Filled.Star
             Page.PRISTUP -> Icons.Filled.Lock
             Page.AKTUALIZACE -> Icons.Filled.Refresh
+            Page.ZALOHA -> Icons.Filled.Share
             else -> Icons.Filled.Info
         } as ImageVector
     )
@@ -123,6 +126,7 @@ private fun summary(p: Page, vm: MainViewModel, ctx: Context, tv: Boolean): Stri
         else -> "Kód tohoto zařízení"
     }
     Page.AKTUALIZACE -> Updater.newVersion?.let { "Je tu nová verze $it" } ?: "Verze ${BuildConfig.VERSION_NAME}"
+    Page.ZALOHA -> "Oblíbené, historie a nastavení do souboru"
     Page.NAPOVEDA -> "Ovládání přehrávače a zvuk"
     Page.UCET -> ""
 }
@@ -258,6 +262,7 @@ private fun AccountPage(vm: MainViewModel, page: Page, onBack: (() -> Unit)?, mo
                 }
                 Page.PRISTUP -> AccessPage()
                 Page.AKTUALIZACE -> UpdatePage()
+                Page.ZALOHA -> BackupPage()
                 Page.NAPOVEDA -> {
                     Heading("V telefonu")
                     Note("Táhni prstem nahoru a dolů: vlevo měníš jas, vpravo hlasitost.")
