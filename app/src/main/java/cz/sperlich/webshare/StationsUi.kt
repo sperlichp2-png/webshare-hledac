@@ -38,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,7 +132,7 @@ fun StationsScreen(onAir: Map<String, OnAir>? = null) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Televize", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    PlainButton("＋ Přidat stanici") { add = true }
+                    PlainButton("＋ Přidat stanici / IPTV") { add = true }
                 }
                 if (list.size > 30 || find.isNotEmpty()) TvOutlinedTextField(value = find, onValueChange = { find = it }, singleLine = true, label = { Text("Hledat stanici") }, modifier = Modifier.fillMaxWidth())
             }
@@ -197,6 +201,9 @@ private fun AddStationDialog(old: Station?, onClose: () -> Unit) {
     val tv = remember { isTvDevice(ctx) }
     var url by remember { mutableStateOf(old?.url.orEmpty()) }
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
+    var login by remember { mutableStateOf(false) }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf<List<Station>?>(null) }
@@ -230,18 +237,26 @@ private fun AddStationDialog(old: Station?, onClose: () -> Unit) {
         modifier = Modifier.tvFocusFrame(), onDismissRequest = onClose, title = { Text(if (old == null) "Přidat stanici" else "Upravit stanici") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (old == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf("Adresa nebo M3U", "Účet IPTV").forEachIndexed { i, label ->
+                        SegmentedButton(selected = login == (i == 1), onClick = { login = i == 1; error = null }, icon = {}, shape = SegmentedButtonDefaults.itemShape(index = i, count = 2)) { Text(label, maxLines = 1) }
+                    }
+                }
                 if (old == null) Text(
-                    "Vlož adresu jedné stanice, nebo celého seznamu M3U od svého poskytovatele. Ze seznamu si pak vybereš." + if (tv) " Pohodlnější je přidat stanice v telefonu a poslat je sem: Účet, Televize, Poslat nastavení." else "",
+                    (if (login) "Server, jméno a heslo najdeš u svého poskytovatele IPTV." else "Vlož adresu jedné stanice, nebo celého seznamu M3U od svého poskytovatele.") + " Stanice si pak vybereš." + if (tv) " Pohodlnější je přidat stanice v telefonu a poslat je sem: Účet, Televize, Poslat nastavení." else "",
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                 )
-                TvOutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text("Adresa") }, placeholder = { Text("https://…/playlist.m3u8") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false))
-                TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(if (old == null) "Název (u jedné stanice)" else "Název") }, modifier = Modifier.fillMaxWidth())
-                if (old == null && !tv) PlainButton("Vybrat soubor .m3u", Modifier.fillMaxWidth()) { try { file.launch("*/*") } catch (e: android.content.ActivityNotFoundException) { error = "V telefonu není aplikace na výběr souborů." } }
+                TvOutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text(if (login) "Server" else "Adresa") }, placeholder = { Text(if (login) "http://server.cz:8080" else "https://…/playlist.m3u8") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false))
+                if (login) {
+                    TvOutlinedTextField(value = user, onValueChange = { user = it }, singleLine = true, label = { Text("Jméno") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(autoCorrect = false))
+                    TvOutlinedTextField(value = pass, onValueChange = { pass = it }, singleLine = true, label = { Text("Heslo") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false))
+                } else TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(if (old == null) "Název (u jedné stanice)" else "Název") }, modifier = Modifier.fillMaxWidth())
+                if (old == null && !tv && !login) PlainButton("Vybrat soubor .m3u", Modifier.fillMaxWidth()) { try { file.launch("*/*") } catch (e: android.content.ActivityNotFoundException) { error = "V telefonu není aplikace na výběr souborů." } }
                 error?.let { Text(it, color = cs.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && url.isNotBlank(), onClick = { work { if (old != null && url.trim() == old.url) listOf(old) else Stations.load(url, name) } }) { Text(if (busy) "Zkouším…" else if (old == null) "Přidat" else "Uložit") }
+            TextButton(enabled = !busy && url.isNotBlank() && (!login || (user.isNotBlank() && pass.isNotEmpty())), onClick = { work { if (login) Stations.iptv(url, user.trim(), pass) else if (old != null && url.trim() == old.url) listOf(old) else Stations.load(url, name) } }) { Text(if (busy) "Zkouším…" else if (old == null) "Přidat" else "Uložit") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Zrušit") } },
     )

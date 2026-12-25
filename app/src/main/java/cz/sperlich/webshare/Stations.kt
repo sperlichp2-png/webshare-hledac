@@ -35,7 +35,7 @@ class StationException(message: String) : Exception(message)
 
 object Stations {
     const val PREFIX = "tv:"
-    private const val MAX_LIST = 10L * 1024 * 1024
+    private const val MAX_LIST = 25L * 1024 * 1024
     private const val AGENT = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
     private const val CT = "Česká televize"
     private const val REGION = "Regionální"
@@ -70,8 +70,11 @@ object Stations {
         JSONArray(prefs(ctx).getString(key, "[]")).let { a -> List(a.length()) { a.getString(it) } }
     } catch (e: JSONException) { emptyList() }
 
-    fun own(ctx: Context): List<Station> = try {
-        JSONArray(prefs(ctx).getString("moje", "[]")).let { a -> List(a.length()) { Station.of(a.getJSONObject(it)).copy(own = true) } }
+    @Volatile private var cache: List<Station>? = null
+
+    fun own(ctx: Context): List<Station> = cache ?: read(Storage(ctx).stations).also { cache = it }
+    private fun read(text: String): List<Station> = try {
+        JSONArray(text).let { a -> List(a.length()) { Station.of(a.getJSONObject(it)).copy(own = true) } }
     } catch (e: JSONException) { emptyList() }
 
     fun favorites(ctx: Context): List<String> { version.intValue; return ids(ctx, "oblibene") }
@@ -86,7 +89,7 @@ object Stations {
         return fav.mapNotNull { f -> all.firstOrNull { it.id == f } } + all.filter { it.id !in fav }
     }
 
-    private fun saveOwn(ctx: Context, l: List<Station>) { prefs(ctx).edit().putString("moje", JSONArray(l.map { it.json() }).toString()).apply(); changed() }
+    private fun saveOwn(ctx: Context, l: List<Station>) { cache = l; Storage(ctx).stations = JSONArray(l.map { it.json() }).toString(); changed() }
     private fun saveIds(ctx: Context, key: String, l: List<String>) { prefs(ctx).edit().putString(key, JSONArray(l).toString()).apply(); changed() }
 
     fun add(ctx: Context, l: List<Station>) = saveOwn(ctx, (own(ctx).filter { o -> l.none { it.id == o.id } } + l.map { it.copy(own = true) }).distinctBy { it.id })
@@ -106,14 +109,14 @@ object Stations {
     fun toggleFavorite(ctx: Context, s: Station) = ids(ctx, "oblibene").let { saveIds(ctx, "oblibene", if (s.id in it) it - s.id else it + s.id) }
 
     /** Celé nastavení stanic pro druhé zařízení. */
-    fun export(ctx: Context): String = JSONObject().put("moje", prefs(ctx).getString("moje", "[]")).put("oblibene", prefs(ctx).getString("oblibene", "[]")).put("skryte", prefs(ctx).getString("skryte", "[]")).toString()
+    fun export(ctx: Context): String = JSONObject().put("moje", Storage(ctx).stations).put("oblibene", prefs(ctx).getString("oblibene", "[]")).put("skryte", prefs(ctx).getString("skryte", "[]")).toString()
 
     /** Vlastní stanice, které jsou jen tady, zůstanou. */
     fun import(ctx: Context, text: String) {
         val o = JSONObject(text)
         val mine = own(ctx)
-        prefs(ctx).edit().putString("moje", o.getString("moje")).putString("oblibene", o.getString("oblibene")).putString("skryte", o.getString("skryte")).apply()
-        val now = own(ctx)
+        val now = read(o.getString("moje"))
+        prefs(ctx).edit().putString("oblibene", o.getString("oblibene")).putString("skryte", o.getString("skryte")).apply()
         saveOwn(ctx, now + mine.filter { m -> now.none { it.id == m.id } })
     }
 
@@ -188,6 +191,8 @@ object Stations {
     fun load(input: String, name: String): List<Station> {
         val url = input.trim().let { if ("://" in it) it else "http://$it" }
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) throw StationException("Umím jen adresy začínající http:// nebo https://.")
+        // Odkaz poskytovatele se jménem a heslem: zeptat se rovnou jeho serveru, dostanu jen živé stanice bez tisíců filmů.
+        account(url)?.let { (server, user, pass) -> try { return iptv(server, user, pass) } catch (e: StationException) { /* zkusit ho jako obyčejný seznam */ } }
         try {
             http.newCall(request(url)).execute().use { r ->
                 if (!r.isSuccessful) throw StationException(refused(r.code))
@@ -202,6 +207,42 @@ object Stations {
             }
         } catch (e: IOException) { throw StationException("Adresa neodpovídá.") }
         return listOf(Station(idOf(url), name.trim().ifEmpty { url.substringAfter("://").substringBefore('/') }, url, own = true))
+    }
+
+    /** Server, jméno a heslo z odkazu „…/get.php?username=…&password=…“. */
+    fun account(url: String): Triple<String, String, String>? {
+        if (!url.substringBefore('?').endsWith("/get.php")) return null
+        val q = url.substringAfter('?', "").split('&').associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', "").replace("+", "%2B"), "UTF-8") }
+        return Triple(url.substringBefore("/get.php"), q["username"]?.ifEmpty { null } ?: return null, q["password"]?.ifEmpty { null } ?: return null)
+    }
+
+    /** Živé stanice z účtu IPTV (Xtream Codes: server, jméno, heslo). Blokující. */
+    fun iptv(server: String, user: String, pass: String): List<Station> {
+        val base = server.trim().let { if ("://" in it) it else "http://$it" }.trimEnd('/').removeSuffix("/player_api.php").removeSuffix("/get.php")
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        fun ask(action: String): String = try {
+            http.newCall(request("$base/player_api.php?username=${enc(user)}&password=${enc(pass)}" + if (action.isEmpty()) "" else "&action=$action")).execute().use { r ->
+                if (r.code == 401 || r.code == 403) throw StationException("Server jméno nebo heslo odmítl.")
+                if (!r.isSuccessful) throw StationException("Server IPTV na téhle adrese není (chyba ${r.code}).")
+                r.body?.string().orEmpty()
+            }
+        } catch (e: IOException) { throw StationException("Server IPTV neodpovídá. Zkontroluj adresu i port.") }
+        try {
+            val info = JSONObject(ask("")).optJSONObject("user_info") ?: throw StationException("Tohle není server IPTV.")
+            if (info.optInt("auth", 1) == 0) throw StationException("Špatné jméno nebo heslo.")
+            when (info.optString("status").lowercase()) {
+                "expired" -> throw StationException("Předplatné IPTV vypršelo.")
+                "banned", "disabled" -> throw StationException("Účet IPTV je zablokovaný.")
+            }
+            val formats = info.optJSONArray("allowed_output_formats")?.toString().orEmpty()
+            val ext = if (formats.isEmpty() || "m3u8" in formats) "m3u8" else "ts"
+            val groups = try { JSONArray(ask("get_live_categories")).let { a -> List(a.length()) { a.getJSONObject(it) } }.associate { it.optString("category_id") to it.optString("category_name") } } catch (e: JSONException) { emptyMap() }
+            val a = JSONArray(ask("get_live_streams"))
+            return List(a.length()) { a.getJSONObject(it) }.filter { it.optString("stream_id").isNotEmpty() && !it.isNull("stream_id") }.map { o ->
+                val url = "$base/live/${enc(user)}/${enc(pass)}/${o.optString("stream_id")}.$ext"
+                Station(idOf(url), o.optString("name").trim().ifEmpty { "Stanice ${o.optString("stream_id")}" }, url, groups[o.optString("category_id")].orEmpty(), if (o.isNull("stream_icon")) "" else o.optString("stream_icon"), own = true)
+            }.distinctBy { it.id }.ifEmpty { throw StationException("Na účtu není žádná živá stanice.") }
+        } catch (e: JSONException) { throw StationException("Tohle není server IPTV.") }
     }
 
     private val ATTR = Regex("([A-Za-z0-9-]+)=\"([^\"]*)\"")

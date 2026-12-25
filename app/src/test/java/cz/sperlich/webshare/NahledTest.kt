@@ -309,8 +309,63 @@ class NahledTest {
         assertTrue(Station.of("") == null && Station.of(null as String?) == null)
     }
 
+    private class Web(val answer: (String) -> Pair<Int, String>) : java.io.Closeable {
+        private val s = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        val base = "http://127.0.0.1:${s.localPort}"
+        init {
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (!s.isClosed) try {
+                    s.accept().use { c ->
+                        val r = c.getInputStream().bufferedReader()
+                        val path = r.readLine().orEmpty().split(' ').getOrElse(1) { "" }
+                        while (!r.readLine().isNullOrEmpty()) { /* hlavičky */ }
+                        val (code, body) = answer(path)
+                        val b = body.toByteArray()
+                        c.getOutputStream().apply { write("HTTP/1.1 $code X\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(b); flush() }
+                    }
+                } catch (e: java.io.IOException) { /* konec */ }
+            }
+        }
+        override fun close() = s.close()
+    }
+
+    @Test fun ucetIptv() {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        Web { p ->
+            asked += p
+            when {
+                p.startsWith("/get.php") -> 200 to "#EXTM3U\n#EXTINF:-1,Film\nhttp://x/movie/1.mkv\n"
+                p.startsWith("/jedna.m3u8") -> 200 to "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6,\na.ts\n"
+                p.startsWith("/web") -> 200 to "<!DOCTYPE html><html></html>"
+                !p.startsWith("/player_api.php") -> 404 to ""
+                "username=jan%20n&password=he%26slo" !in p -> 200 to """{"user_info":{"auth":0}}"""
+                "get_live_categories" in p -> 200 to """[{"category_id":"7","category_name":"České"}]"""
+                "get_live_streams" in p -> 200 to """[{"name":"Prvni","stream_id":11,"stream_icon":null,"category_id":"7"},{"name":"Druha","stream_id":12,"stream_icon":"http://l/2.png","category_id":"9"}]"""
+                else -> 200 to """{"user_info":{"auth":1,"status":"Active","allowed_output_formats":["ts","m3u8"]}}"""
+            }
+        }.use { w ->
+            val l = Stations.iptv(w.base + "/", "jan n", "he&slo")
+            assertEquals(listOf("Prvni" to "České", "Druha" to ""), l.map { it.name to it.group })
+            assertEquals(w.base + "/live/jan%20n/he%26slo/11.m3u8", l[0].url)
+            assertEquals("Špatné jméno nebo heslo.", runCatching { Stations.iptv(w.base, "jan", "x") }.exceptionOrNull()?.message)
+            // Celý odkaz od poskytovatele: jen živé stanice, bez filmů.
+            assertEquals(l.map { it.url }, Stations.load("${w.base}/get.php?username=jan%20n&password=he%26slo&type=m3u_plus", "").map { it.url })
+            assertTrue(asked.none { it.startsWith("/get.php") })
+            assertEquals(listOf("Moje"), Stations.load(w.base + "/jedna.m3u8", "Moje").map { it.name })
+            assertTrue(runCatching { Stations.load(w.base + "/web", "") }.exceptionOrNull()?.message.orEmpty().contains("webová stránka"))
+            assertTrue(runCatching { Stations.load(w.base + "/nic", "") }.exceptionOrNull() is StationException)
+            // Heslo z adresy se neukládá čitelně.
+            Stations.add(app, l)
+            assertFalse(app.getSharedPreferences("stanice", 0).all.toString().contains("he%26slo"))
+            l.forEach { Stations.remove(app, it) }
+            assertTrue(Stations.own(app).isEmpty())
+        }
+    }
+
+    private fun cleanStations() { app.getSharedPreferences("stanice", 0).edit().clear().commit(); Stations.own(app).forEach { Stations.remove(app, it) } }
+
     @Test fun stanicePravidla() {
-        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+        cleanStations()
         val a = Station(Stations.idOf("http://x/1"), "Moje", "http://x/1", own = true)
         Stations.add(app, listOf(a)); Stations.add(app, listOf(a))
         assertEquals(Stations.BUILT_IN.size + 1, Stations.list(app).size)
@@ -326,14 +381,14 @@ class NahledTest {
         assertEquals(null, Stations.byName(app, "Matrix"))
         // Přenos do televize: její vlastní stanice zůstanou.
         val box = Disks.Seal.closeText(Disks.Seal.key(), Stations.export(app))
-        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+        cleanStations()
         Stations.add(app, listOf(a))
         Stations.import(app, Disks.Seal.openText(box))
         assertEquals(setOf("Moje", "Moje 2"), Stations.own(app).map { it.name }.toSet())
         assertTrue(Stations.list(app).none { it.id == "ct1" })
         Stations.showHidden(app)
         assertTrue(Stations.list(app).any { it.id == "ct1" })
-        app.getSharedPreferences("stanice", 0).edit().clear().commit()
+        cleanStations()
     }
 
     private fun program(): Map<String, OnAir> {
@@ -345,6 +400,15 @@ class NahledTest {
     }
     @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun staniceTelefon() { val p = program(); shot("v-stanice-telefon") { StationsScreen(p) } }
     @Test @Config(qualifiers = "cs-w960dp-h540dp-land-television-xhdpi") fun staniceTv() { val p = program(); tvShot("w-stanice-tv", listOf(20, 22)) { StationsScreen(p) } }
+    @Test @Config(qualifiers = "cs-w390dp-h844dp-xhdpi") fun staniceUcet() {
+        rule.setContent { AppTheme(2, false) { StationsScreen(emptyMap()) } }
+        rule.onNodeWithText("＋ Přidat stanici / IPTV").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Účet IPTV").performClick()
+        rule.waitForIdle()
+        listOf("Server", "Jméno", "Heslo").forEach { rule.onNodeWithText(it).assertExists() }
+        rule.onNodeWithText("Vybrat soubor .m3u").assertDoesNotExist()
+    }
 
     // ---------- čeština u dětí ----------
     private fun audio(vararg l: String) = FileInfo(1000, 1280, 720, "H264", l.map { AudioTrack("AAC", 2, it) }, true)

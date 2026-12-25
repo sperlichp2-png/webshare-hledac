@@ -167,7 +167,8 @@ object Cast {
         showRemote = true
         scope.launch {
             var disk: JSONObject? = null
-            if (Disks.isDisk(m.url)) {
+            var live: JSONObject? = null
+            if (Disks.isDisk(m.url) || m.station.isNotEmpty()) {
                 val k = TvLink.call(t, "/disk/key", JSONObject(), ask = true, retry = { playOnTvApp(t, m) })
                 val key = k?.optString("key").orEmpty()
                 if (key.isEmpty()) {
@@ -175,16 +176,18 @@ object Cast {
                     tv = null
                     connected = false
                     showRemote = k?.optBoolean("pair") != true
-                    message = if (k?.optBoolean("pair") == true) null else if (k == null) "Televize neodpovídá. Je na ní otevřený PvS Cinema?" else "Televize video z disku ještě neumí. Aktualizuj na ní PvS Cinema."
+                    message = if (k?.optBoolean("pair") == true) null else if (k == null) "Televize neodpovídá. Je na ní otevřený PvS Cinema?" else "Televize tohle ještě neumí. Aktualizuj na ní PvS Cinema."
                     return@launch
                 }
                 val c = appCtx!!
-                disk = Disks.find(c, Disks.parse(m.url).first)?.let { Disks.Seal.close(key, listOf(it)) }
+                // Adresa IPTV v sobě mívá jméno a heslo, proto jde do televize zašifrovaně.
+                if (m.station.isNotEmpty()) live = Disks.Seal.closeText(key, JSONObject().put("station", m.station).put("url", m.url).toString())
+                else disk = Disks.find(c, Disks.parse(m.url).first)?.let { Disks.Seal.close(key, listOf(it)) }
             }
             val r = TvLink.call(
-                t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", m.url).put("title", m.title).put("start", m.startMs)
+                t, "/play", ask = true, retry = { playOnTvApp(t, m) }, body = JSONObject().put("url", if (live != null) Stations.PREFIX else m.url).put("title", m.title).put("start", m.startMs)
                     .put("img", m.img).put("ident", m.ident).put("name", m.name).put("type", m.type)
-                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id).put("disk", disk).put("station", m.station),
+                    .put("size", m.size).put("adult", m.adult).put("profile", Profile.current(App.ctx ?: appCtx!!).id).put("disk", disk).put("live", live),
             )
             connecting = false
             if (r?.optBoolean("ok") == true) {
