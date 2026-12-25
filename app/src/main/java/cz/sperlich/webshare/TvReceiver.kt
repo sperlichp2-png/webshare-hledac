@@ -281,7 +281,8 @@ class TvReceiverService : Service() {
         }
         "/disk/key" -> JSONObject().put("ok", true).put("key", Disks.Seal.key())
         "/play" -> {
-            val url = j.getString("url")
+            val live = j.optJSONObject("live")?.let { JSONObject(Disks.Seal.openText(it)) }
+            val url = (live ?: j).getString("url")
             // Disk, na kterém video leží, pošle telefon s sebou (zašifrovaný).
             j.optJSONObject("disk")?.let { d -> Disks.Seal.open(d).forEach { Disks.save(this, it) } }
             onMain {
@@ -299,6 +300,7 @@ class TvReceiverService : Service() {
                         .putExtra(PlayerActivity.EXTRA_SIZE, j.optLong("size"))
                         .putExtra(PlayerActivity.EXTRA_ADULT, j.optBoolean("adult"))
                         .putExtra(PlayerActivity.EXTRA_TV, true)
+                        .putExtra(PlayerActivity.EXTRA_STATION, live?.optString("station").orEmpty())
                         .apply { if (j.has("profile")) putExtra(PlayerActivity.EXTRA_PROFILE, j.optString("profile")) }
                 )
             }
@@ -337,6 +339,7 @@ class TvReceiverService : Service() {
             j.optString("osKey").takeIf { it.isNotEmpty() }?.let { st.osKey = it }
             j.optString("osLangs").takeIf { it.isNotEmpty() }?.let { st.osLangs = it }
             j.optJSONObject("disk")?.let { d -> Disks.Seal.open(d).forEach { Disks.save(this, it) } }
+            j.optJSONObject("stations")?.let { Stations.import(this, Disks.Seal.openText(it)) }
             if (j.has("theme")) st.themeMode = j.optInt("theme")
             if (j.has("dynamic")) st.dynamicColor = j.optBoolean("dynamic")
             j.optString("pin18").takeIf { it.isNotEmpty() }?.let { st.pinHash = it }

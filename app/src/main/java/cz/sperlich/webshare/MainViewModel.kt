@@ -46,6 +46,7 @@ const val TAB_ACCOUNT = 4
 const val TAB_HOME = 5
 const val TAB_HISTORY = 6
 const val TAB_WATCHING = 7
+const val TAB_TV = 8
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {

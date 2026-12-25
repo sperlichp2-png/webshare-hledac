@@ -301,16 +301,20 @@ object Disks {
         /** Veřejný klíč televize. */
         fun key(): String = b64(mine.public.encoded)
 
-        fun close(tvKey: String, disks: List<Disk>): JSONObject {
+        fun close(tvKey: String, disks: List<Disk>) = closeText(tvKey, JSONArray(disks.map { json(it, true) }).toString())
+
+        fun closeText(tvKey: String, text: String): JSONObject {
             val once = pair()
             val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret(once.private, raw(tvKey))) }
-            val data = c.doFinal(JSONArray(disks.map { json(it, true) }).toString().toByteArray())
+            val data = c.doFinal(text.toByteArray())
             return JSONObject().put("key", b64(once.public.encoded)).put("iv", b64(c.iv)).put("data", b64(data))
         }
 
-        fun open(o: JSONObject): List<Disk> {
+        fun open(o: JSONObject): List<Disk> = JSONArray(openText(o)).let { a -> List(a.length()) { of(a.getJSONObject(it)) } }
+
+        fun openText(o: JSONObject): String {
             val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, secret(mine.private, raw(o.getString("key"))), GCMParameterSpec(128, raw(o.getString("iv")))) }
-            return JSONArray(String(c.doFinal(raw(o.getString("data"))))).let { a -> List(a.length()) { of(a.getJSONObject(it)) } }
+            return String(c.doFinal(raw(o.getString("data"))))
         }
     }
 }

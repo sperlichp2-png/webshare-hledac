@@ -96,6 +96,8 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_SIZE = "size"
         const val EXTRA_ADULT = "adult"
         const val EXTRA_PROFILE = "profil"
+        /** Živá stanice (Station jako JSON); bez pozice, historie a dalšího dílu. */
+        const val EXTRA_STATION = "stanice"
         private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
         val SUB_SIZES = listOf("Malé" to 0.8f, "Střední" to 1.0f, "Velké" to 1.3f, "Obří" to 1.65f, "Extra" to 2.0f)
         private val ROTATIONS = listOf(
@@ -123,6 +125,8 @@ class PlayerActivity : ComponentActivity() {
 
     private var ident = ""
     private val adultPlay get() = intent.getBooleanExtra(EXTRA_ADULT, false)
+    /** Živá stanice, nebo null u filmu. */
+    private var station: Station? = null
     private var titleView: TextView? = null
     private var nextDialog: AlertDialog? = null
     private var nextTicker: Runnable? = null
@@ -234,6 +238,7 @@ class PlayerActivity : ComponentActivity() {
         ident = intent.getStringExtra(EXTRA_IDENT) ?: ""
         title = intent.getStringExtra(EXTRA_TITLE) ?: ""
         query = intent.getStringExtra(EXTRA_QUERY) ?: title
+        station = Station.of(intent.getStringExtra(EXTRA_STATION))
         isAudio = intent.getBooleanExtra(EXTRA_AUDIO, false)
         isTv = intent.getBooleanExtra(EXTRA_TV, false) || isTvDevice(this)
         if (!isAudio && !isTv) applyOrientation(prefs.getInt("otoceni", 0))
@@ -327,6 +332,8 @@ class PlayerActivity : ComponentActivity() {
             setShowNextButton(false)
             setShowPreviousButton(false)
             controllerShowTimeoutMs = 4000
+            // Při přepínání stanic by se ovládání samo ukazovalo a spolklo další stisk šipky.
+            controllerAutoShow = station == null
             setControllerAnimationEnabled(false)
             resizeMode = if (prefs.getBoolean("vyplnit", false)) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -372,6 +379,11 @@ class PlayerActivity : ComponentActivity() {
         buttonBox = playerView.findViewById<LinearLayout>(R.id.pvs_actions) ?: LinearLayout(this).also { topBar.addView(it) }
         buttonBox.orientation = LinearLayout.VERTICAL
 
+        if (station != null) {
+            pills.add(pill("Stanice") { stationDialog() })
+            pills.add(pill("Předchozí") { zap(-1) })
+            pills.add(pill("Další") { zap(1) })
+        }
         pills.add(pill("Zvuk") { audioDialog() })
         if (!isAudio) pills.add(pill("Titulky") { subtitleDialog() })
         if (!isTv) {
@@ -621,6 +633,15 @@ class PlayerActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN) phoneVoice()
             return true
         }
+        if (station != null) {
+            val step = when (event.keyCode) { KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> 1; KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> -1; else -> 0 }
+            // Šipky nahoru a dolů přepínají stanice, dokud není vidět ovládání.
+            val arrow = if (!isTv || !::playerView.isInitialized || playerView.isControllerFullyVisible) 0 else when (event.keyCode) { KeyEvent.KEYCODE_DPAD_UP -> 1; KeyEvent.KEYCODE_DPAD_DOWN -> -1; else -> 0 }
+            if (step + arrow != 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) zap(step + arrow)
+                return true
+            }
+        }
         if (isTv && ::playerView.isInitialized) {
             val p = player
             if (p != null && playerView.dispatchMediaKeyEvent(event)) return true
@@ -733,6 +754,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---------------- přehrávač ----------------
+    private val http = DefaultHttpDataSource.Factory()
+
+    /** Některé stanice chtějí vlastní označení prohlížeče nebo odkazující stránku. */
+    private fun stationHeaders(s: Station) {
+        http.setUserAgent(s.ua.ifEmpty { "WebshareHledac/${BuildConfig.VERSION_NAME}" })
+        http.setDefaultRequestProperties(if (s.ref.isEmpty()) emptyMap() else mapOf("Referer" to s.ref))
+    }
+
     private fun createPlayer(savedInstanceState: Bundle?) {
         // FFmpeg dekodér: zvuk AC3, E-AC3, DTS, TrueHD hraje i tam, kde to telefon/TV sám neumí.
         val centerGain = prefs.getFloat("stred", 0f)
@@ -752,11 +781,12 @@ class PlayerActivity : ComponentActivity() {
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         // Větší vyrovnávací paměť a delší časové limity – spolehlivější načítání z Webshare.
-        val http = DefaultHttpDataSource.Factory()
+        http
             .setUserAgent("WebshareHledac/${BuildConfig.VERSION_NAME}")
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(true)
+        station?.let { stationHeaders(it) }
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 150_000, 3_000, 6_000)
             .build()
@@ -770,19 +800,21 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguages("cs", "sk")
             .setPreferredTextLanguages("cs", "sk")
+            // Živé stanice posílají titulky pro neslyšící; zapnou se jen tlačítkem Titulky.
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, station != null)
             .build()
         p.setMediaItem(buildMediaItem())
 
         val startExtra = intent.getLongExtra(EXTRA_START, -1L)
         val recreated = pendingStart != null
-        val saved = pendingStart ?: savedInstanceState?.getLong("pos")
-            ?: if (startExtra >= 0) startExtra else if (ident.isNotEmpty() && !adultPlay) positions.getLong(ident, 0L) else 0L
+        val saved = (if (station != null) 0L else pendingStart ?: savedInstanceState?.getLong("pos"))
+            ?: if (station != null) 0L else if (startExtra >= 0) startExtra else if (ident.isNotEmpty() && !adultPlay) positions.getLong(ident, 0L) else 0L
         pendingStart = null
         if (saved > 0) p.seekTo(saved)
 
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (!isFinishing) rescue(error)
+                if (!isFinishing) station?.let { rescueStation(it, error) } ?: rescue(error)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -796,6 +828,8 @@ class PlayerActivity : ComponentActivity() {
                     savePosition()
                     finish()
                 }
+                // Stanice nekončí; konec znamená, že odkaz přestal platit.
+                if (state == Player.STATE_ENDED) station?.let { return restartStation(it) }
                 if (state == Player.STATE_ENDED && ident.isNotEmpty()) {
                     positions.edit().remove(ident).apply()
                     finishWatch()
@@ -832,6 +866,91 @@ class PlayerActivity : ComponentActivity() {
         if (!recreated && savedInstanceState == null && saved > 0) {
             Toast.makeText(this, "Pokračuji od ${hms(saved / 1000)}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // ---------------- živé stanice ----------------
+    private fun rescueStation(s: Station, error: PlaybackException) {
+        val p = player ?: return
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            // Po delší pauze už ta část vysílání není k dispozici: skočit na živě.
+            p.seekToDefaultPosition()
+            p.prepare()
+            return
+        }
+        restartStation(s, error)
+    }
+
+    /** Nový odkaz na tutéž stanici, nejvýš třikrát po sobě. */
+    private fun restartStation(s: Station, error: PlaybackException? = null) {
+        rescuing = true
+        if (retries >= 3) return stationFailed(
+            if (error?.errorCode in 4000..5999) "Obraz nebo zvuk téhle stanice zařízení neumí přehrát." else "Stanice teď nevysílá nebo neodpovídá.",
+        )
+        retries++
+        if (retries > 1) flash("Obnovuji vysílání…")
+        ui.postDelayed({ if (station?.id == s.id && !isFinishing) openStation(s) }, 1000L * (retries - 1))
+    }
+
+    private fun openStation(s: Station) {
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { try { Result.success(Stations.resolve(s)) } catch (e: StationException) { Result.failure(e) } }
+            if (isFinishing || station?.id != s.id) return@launch
+            val stream = r.getOrNull() ?: return@launch stationFailed(r.exceptionOrNull()?.message.orEmpty())
+            val wasTv = intent.getBooleanExtra(EXTRA_TV, false)
+            setIntent(Stations.intent(own, s, stream).putExtra(EXTRA_TV, wasTv))
+            mediaUrl = stream.url
+            stationHeaders(s)
+            player?.let { it.setMediaItem(buildMediaItem()); it.prepare(); it.play() }
+        }
+    }
+
+    private fun stationFailed(message: String) {
+        val s = station ?: return
+        errorShown = true
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(s.name).setMessage(message)
+            .setPositiveButton("Jiná stanice") { _, _ -> errorShown = false; stationDialog() }
+            .setNeutralButton("Zkusit znovu") { _, _ -> errorShown = false; retries = 0; openStation(s) }
+            .setNegativeButton("Zavřít") { _, _ -> finish() }
+            .setCancelable(false).show()
+    }
+
+    private fun zap(step: Int) {
+        val l = Stations.list(this)
+        if (l.isEmpty()) return
+        val i = l.indexOfFirst { it.id == station?.id }
+        tune(l[if (i < 0) 0 else Math.floorMod(i + step, l.size)])
+    }
+
+    private val openTuned = Runnable { station?.let { openStation(it) } }
+
+    /** Přepne stanici. Při rychlém proklikávání se načte až ta, u které se zastavíš. */
+    private fun tune(s: Station) {
+        rescuing = true
+        station = s
+        ident = s.ident
+        title = s.name
+        query = title
+        titleView?.text = title
+        retries = 0
+        labelChecked = ""
+        extraSubs.clear()
+        flash(s.name)
+        player?.let { p ->
+            p.stop()
+            // Zapnuté nebo vypnuté titulky platí i pro další stanici.
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverrides().build()
+        }
+        ui.removeCallbacks(openTuned)
+        ui.postDelayed(openTuned, 350)
+    }
+
+    private fun stationDialog() {
+        val l = Stations.list(this)
+        dialog().setTitle("Stanice")
+            .setSingleChoiceItems(l.map { it.name }.toTypedArray(), l.indexOfFirst { it.id == station?.id }) { d, i -> d.dismiss(); tune(l[i]) }
+            .setNegativeButton("Zavřít") { _, _ -> if (player?.playerError != null) finish() }
+            .show()
     }
 
     // ---------------- záchrana při chybě ----------------
@@ -1117,6 +1236,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun buildMediaItem(): MediaItem = MediaItem.Builder()
         .setUri(mediaUrl)
+        .apply { if (station != null) setMimeType(Stations.mime(intent.getStringExtra(EXTRA_TYPE).orEmpty())) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(if (adultPlay) "PvS Cinema" else title).build())
         .setSubtitleConfigurations(extraSubs.toList())
         .build()
@@ -1686,7 +1806,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun savePosition() {
         val p = player ?: return
-        if (ident.isEmpty() || adultPlay) return // 18+: žádná pozice, nic v rozkoukaných ani viděných
+        if (ident.isEmpty() || adultPlay || station != null) return // živě a 18+: žádná pozice, nic v rozkoukaných ani viděných
         val pos = p.currentPosition
         val dur = p.duration
         val edit = positions.edit()
