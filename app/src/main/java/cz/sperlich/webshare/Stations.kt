@@ -46,9 +46,9 @@ object Stations {
     val BUILT_IN = listOf(
         Station("ct1", "ČT1", "ct:CH_1", CT), Station("ct2", "ČT2", "ct:CH_2", CT), Station("ct24", "ČT24", "ct:CH_24", CT),
         Station("ctsport", "ČT sport", "ct:CH_4", CT), Station("ctd", "ČT :D", "ct:CH_5", CT), Station("ctart", "ČT art", "ct:CH_6", CT),
-        Station("polar", "TV Polar", "https://stream.polar.cz/polar/polarlive-1/playlist.m3u8", REGION),
-        Station("brno1", "TV Brno 1", "https://stream.polar.cz/tvbrno1/tvbrno1live-1/playlist.m3u8", REGION),
-        Station("vctv", "Východočeská TV", "https://stream.polar.cz/vctv/vctvlive-1/playlist.m3u8", REGION),
+        Station("polar", "TV Polar", "http://stream.polar.cz:1935/polar/polarlive-1/playlist.m3u8", REGION),
+        Station("brno1", "TV Brno 1", "http://stream.polar.cz:1935/tvbrno1/tvbrno1live-1/playlist.m3u8", REGION),
+        Station("vctv", "Východočeská TV", "http://stream.polar.cz:1935/vctv/vctvlive-1/playlist.m3u8", REGION),
         Station("plzen", "Plzeň TV", "https://vysilani.zaktv.cz/broadcast/hls/ptv/index.m3u8", REGION),
         Station("jtv", "Jihočeská televize", "https://vysilani.zaktv.cz/broadcast/hls/jtv/index.m3u8", REGION),
         Station("jc1", "JČ1", "https://stream.jc1.cz/hls/jc1.m3u8", REGION),
