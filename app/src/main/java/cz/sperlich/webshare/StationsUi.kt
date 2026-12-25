@@ -192,9 +192,9 @@ private fun StationCard(
     }
 }
 
-/** Přidání jedné stanice nebo výběr ze seznamu M3U; old = úprava vlastní stanice. */
+/** Přidání jedné stanice nebo výběr ze seznamu M3U; old = úprava vlastní stanice. bare = jen formulář bez okna, pro náhled v testech. */
 @Composable
-internal fun AddStationDialog(old: Station?, onClose: () -> Unit) {
+internal fun AddStationDialog(old: Station?, bare: Boolean = false, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -233,28 +233,30 @@ internal fun AddStationDialog(old: Station?, onClose: () -> Unit) {
             Stations.parse(text).ifEmpty { throw StationException("V souboru není žádná stanice, kterou umím přehrát.") }
         }
     }
+    val form: @Composable () -> Unit = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (old == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("Adresa nebo M3U", "Účet IPTV").forEachIndexed { i, label ->
+                    SegmentedButton(selected = login == (i == 1), onClick = { login = i == 1; error = null }, icon = {}, shape = SegmentedButtonDefaults.itemShape(index = i, count = 2)) { Text(label, maxLines = 1) }
+                }
+            }
+            if (old == null) Text(
+                (if (login) "Server, jméno a heslo najdeš u svého poskytovatele IPTV." else "Vlož adresu jedné stanice, nebo celého seznamu M3U od svého poskytovatele.") + " Stanice si pak vybereš." + if (tv) " Pohodlnější je přidat stanice v telefonu a poslat je sem: Účet, Televize, Poslat nastavení." else "",
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+            )
+            TvOutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text(if (login) "Server" else "Adresa") }, placeholder = { Text(if (login) "http://server.cz:8080" else "https://…/playlist.m3u8") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false))
+            if (login) {
+                TvOutlinedTextField(value = user, onValueChange = { user = it }, singleLine = true, label = { Text("Jméno") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(autoCorrect = false))
+                TvOutlinedTextField(value = pass, onValueChange = { pass = it }, singleLine = true, label = { Text("Heslo") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false))
+            } else TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(if (old == null) "Název (u jedné stanice)" else "Název") }, modifier = Modifier.fillMaxWidth())
+            if (old == null && !tv && !login) PlainButton("Vybrat soubor .m3u", Modifier.fillMaxWidth()) { try { file.launch("*/*") } catch (e: android.content.ActivityNotFoundException) { error = "V telefonu není aplikace na výběr souborů." } }
+            error?.let { Text(it, color = cs.error) }
+        }
+    }
+    if (bare) return form()
     AlertDialog(
         modifier = Modifier.tvFocusFrame(), onDismissRequest = onClose, title = { Text(if (old == null) "Přidat stanici" else "Upravit stanici") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (old == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("Adresa nebo M3U", "Účet IPTV").forEachIndexed { i, label ->
-                        SegmentedButton(selected = login == (i == 1), onClick = { login = i == 1; error = null }, icon = {}, shape = SegmentedButtonDefaults.itemShape(index = i, count = 2)) { Text(label, maxLines = 1) }
-                    }
-                }
-                if (old == null) Text(
-                    (if (login) "Server, jméno a heslo najdeš u svého poskytovatele IPTV." else "Vlož adresu jedné stanice, nebo celého seznamu M3U od svého poskytovatele.") + " Stanice si pak vybereš." + if (tv) " Pohodlnější je přidat stanice v telefonu a poslat je sem: Účet, Televize, Poslat nastavení." else "",
-                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
-                )
-                TvOutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text(if (login) "Server" else "Adresa") }, placeholder = { Text(if (login) "http://server.cz:8080" else "https://…/playlist.m3u8") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false))
-                if (login) {
-                    TvOutlinedTextField(value = user, onValueChange = { user = it }, singleLine = true, label = { Text("Jméno") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(autoCorrect = false))
-                    TvOutlinedTextField(value = pass, onValueChange = { pass = it }, singleLine = true, label = { Text("Heslo") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false))
-                } else TvOutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(if (old == null) "Název (u jedné stanice)" else "Název") }, modifier = Modifier.fillMaxWidth())
-                if (old == null && !tv && !login) PlainButton("Vybrat soubor .m3u", Modifier.fillMaxWidth()) { try { file.launch("*/*") } catch (e: android.content.ActivityNotFoundException) { error = "V telefonu není aplikace na výběr souborů." } }
-                error?.let { Text(it, color = cs.error) }
-            }
-        },
+        text = form,
         confirmButton = {
             TextButton(enabled = !busy && url.isNotBlank() && (!login || (user.isNotBlank() && pass.isNotEmpty())), onClick = { work { if (login) Stations.iptv(url, user.trim(), pass) else if (old != null && url.trim() == old.url) listOf(old) else Stations.load(url, name) } }) { Text(if (busy) "Zkouším…" else if (old == null) "Přidat" else "Uložit") }
         },
